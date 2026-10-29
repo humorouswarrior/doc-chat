@@ -1,0 +1,868 @@
+#!/usr/bin/env python3
+"""docchat — ask questions about PDFs and documents with the local LLM. Answers cite pages, and every
+quote is checked against the document before you see it.
+
+  docchat report.pdf                         interactive chat (follow-up questions are fast: cached)
+  docchat report.pdf "What is the refund policy?"   one question, then exit
+  docchat a.pdf b.docx notes/ "question"     several files and folders at once
+  docchat notes.md --summary                 cited summary (big documents: chunk by chunk)
+  docchat big.pdf "…" --json                 machine-readable answer
+  docchat report.pdf --pages 3-4             print the extracted text of pages 3–4
+
+Formats: .pdf (pdftotext; scanned pages are OCR'd with tesseract), .txt, .md, .html, .docx. Up to ~150k
+characters (~100–150 pages) are read whole; more is searched (keywords suggested by the model + BM25
+ranking, with a second search if the first finds nothing) and only the best pages are read.
+Needs the local server (`llm start`). Python standard library + poppler (+ tesseract for scans).
+"""
+import argparse, glob, hashlib, html.parser, http.client, json, math, os, re, shutil, socket, subprocess, sys
+import tempfile, threading, time, unicodedata, urllib.error, urllib.parse, urllib.request
+import xml.etree.ElementTree as ET
+import zipfile
+from collections import Counter
+from difflib import SequenceMatcher
+
+URL = f"http://{os.environ.get('LLM_HOST', '127.0.0.1')}:{os.environ.get('LLM_PORT', '8080')}"
+DOC_BUDGET = 150_000      # characters of document text sent to the model (~40–45k tokens of a 64k context)
+SEARCH_BUDGET = 40_000    # when a document is too big and has to be searched: read only the best ~40k chars
+SUMMARY_CHUNK = 100_000   # big-document summaries: summarise ~100k-character chunks, then combine
+PSEUDO_PAGE = 3000        # text formats have no pages: split into ~3k-character "pages" at paragraph breaks
+ATTEMPTS = 3
+FORMATS = {".pdf", ".docx", ".html", ".htm", ".txt", ".md", ".rst"}
+CACHE = os.path.expanduser(os.environ.get("DOCCHAT_CACHE", "~/.cache/docchat"))
+OCR_LANG = os.environ.get("DOCCHAT_OCR_LANG", "eng")
+EXPAND = os.environ.get("DOCCHAT_EXPAND", "1") != "0"        # model-suggested search keywords
+SECOND_SEARCH = os.environ.get("DOCCHAT_SECOND", "1") != "0"  # search further when the first pages lack it
+B, G, R, Y, D, N = ("\033[1m", "\033[32m", "\033[31m", "\033[33m", "\033[2m", "\033[0m") if sys.stdout.isatty() \
+    else ("",) * 6
+PROGRESS = None  # optional callback(message) for status updates (used by docchat-ui); default: stderr
+TIMINGS = []     # llama-server's timings of every request (prompt_n, cache_n, prompt_ms, predicted_n, predicted_ms)
+
+
+def progress(msg, transient=False):
+    """Status line: to the PROGRESS callback if set, else stderr (transient lines overwrite each other on a tty)."""
+    if PROGRESS:
+        PROGRESS(msg)
+    elif not transient:
+        print(f"{D}{msg}{N}", file=sys.stderr)
+    elif sys.stderr.isatty():
+        print(f"\r\033[K{D}{msg}{N}", end="", file=sys.stderr, flush=True)
+
+
+def answer_schema(multi=False):
+    cite = {"page": {"type": "integer"}, "quote": {"type": "string", "maxLength": 400}}
+    if multi:
+        cite = {"file": {"type": "string", "maxLength": 200}, **cite}
+    # "found" first, decided before the answer: putting it last, adding a "corrected" outcome, or a prompt
+    # rule for false premises were all measured to turn honest "the document doesn't say" answers into found=true
+    return {"type": "object", "required": ["found", "answer", "citations"],
+            "properties": {
+                "found": {"type": "boolean"},
+                "answer": {"type": "string", "maxLength": 3000},
+                "citations": {"type": "array", "maxItems": 8, "items": {
+                    "type": "object", "required": list(cite), "properties": cite}}}}
+
+
+KEYWORDS_SCHEMA = {"type": "object", "required": ["keywords"], "properties": {
+    "keywords": {"type": "array", "maxItems": 12, "items": {"type": "string", "maxLength": 40}}}}
+SYSTEM = """You answer questions about {what}, using ONLY its text. Pages are marked {mark}.
+Rules:
+1. Every statement must come from the document. Do not use outside knowledge, even if you know the topic.
+2. If the document does not contain the answer, set "found" to false and say briefly that the document
+   doesn't cover it (and, if useful, what it does say nearby). Never guess.
+3. Support the answer with 1-4 citations: {cite} and a quote copied EXACTLY, word for word,
+   from that page (5-40 words). Do not paraphrase inside quotes. Use "..." only to skip words in the middle.
+4. If the answer needs a calculation (adding days, combining rules), write the calculation out step by step
+   in the answer, e.g. "27 days + 3 extra days (one per 3 completed years) = 30 days".
+5. Answer concisely in plain language and mention pages like {ref}."""
+
+
+def system_prompt(multi):
+    if multi:
+        return SYSTEM.format(what="SEVERAL documents", mark="[file name · page N]",
+                             cite="the file name, the page number", ref="(handbook.pdf p. 3)")
+    return SYSTEM.format(what="ONE document", mark="[page N]", cite="the page number", ref="(p. 3)")
+
+
+# ── loading ──────────────────────────────────────────────────────────────────
+def clean_text(t):
+    t = unicodedata.normalize("NFKC", t)               # ligatures (ﬁ → fi), full-width chars
+    t = re.sub(r"(?:\s*\.\s){4,}", " … ", t)           # table-of-contents dot leaders
+    t = re.sub(r"[ \t]+", " ", t)
+    t = re.sub(r"\n\s*\n\s*\n+", "\n\n", t)
+    return t.strip()
+
+
+def _chunks(para):
+    """Cut a paragraph longer than a page at sentence ends (or spaces): some files have no line breaks at all."""
+    while len(para) > PSEUDO_PAGE:
+        cut = max(para.rfind(". ", 0, PSEUDO_PAGE), para.rfind("\n", 0, PSEUDO_PAGE))
+        if cut < PSEUDO_PAGE // 2:
+            cut = para.rfind(" ", 0, PSEUDO_PAGE)
+        cut = cut + 1 if cut > 0 else PSEUDO_PAGE
+        yield para[:cut]
+        para = para[cut:].lstrip()
+    yield para
+
+
+def split_pseudo_pages(text):
+    pages, cur = [], ""
+    for para in (c for p in re.split(r"\n\s*\n", text) for c in _chunks(p)):
+        if cur and len(cur) + len(para) > PSEUDO_PAGE:
+            pages.append(cur)
+            cur = ""
+        cur += para + "\n\n"
+    if cur.strip():
+        pages.append(cur)
+    return pages
+
+
+class _HTMLText(html.parser.HTMLParser):
+    BLOCK = {"p", "div", "br", "li", "h1", "h2", "h3", "h4", "h5", "h6", "tr", "section", "article"}
+
+    def __init__(self):
+        super().__init__()
+        self.parts, self.skip = [], 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag in ("script", "style"):
+            self.skip += 1
+        elif tag in self.BLOCK:
+            self.parts.append("\n\n")
+
+    def handle_endtag(self, tag):
+        if tag in ("script", "style") and self.skip:
+            self.skip -= 1
+
+    def handle_data(self, data):
+        if not self.skip:
+            self.parts.append(data)
+
+
+def ocr_page(path, n):
+    """OCR one PDF page: render it at 300 dpi with pdftoppm, read it with tesseract."""
+    with tempfile.TemporaryDirectory(prefix="docchat-ocr-") as tmp:
+        subprocess.run(["pdftoppm", "-r", "300", "-gray", "-f", str(n), "-l", str(n), path,
+                        os.path.join(tmp, "p")], capture_output=True)
+        imgs = glob.glob(os.path.join(tmp, "p*"))
+        if not imgs:
+            return ""
+        r = subprocess.run(["tesseract", imgs[0], "-", "-l", OCR_LANG], capture_output=True)
+        return r.stdout.decode("utf-8", errors="replace")
+
+
+def _cache_file(path):
+    st = os.stat(path)
+    key = f"v2|{os.path.abspath(path)}|{st.st_size}|{st.st_mtime_ns}|{OCR_LANG}"
+    return os.path.join(CACHE, hashlib.sha1(key.encode()).hexdigest() + ".json")
+
+
+def _load_pdf(path):
+    r = subprocess.run(["pdftotext", "-layout", "-enc", "UTF-8", path, "-"], capture_output=True)
+    if r.returncode != 0:
+        err = (r.stderr.decode(errors="replace").strip().splitlines() or ["pdftotext failed"])[-1]
+        sys.exit(f"docchat: cannot read {path} as a PDF (damaged or not a PDF: {err[:120]})")
+    pages = r.stdout.decode("utf-8", errors="replace").split("\f")
+    if pages and not pages[-1].strip():
+        pages.pop()
+    empty = [i for i, p in enumerate(pages) if len(p.strip()) < 20]
+    if empty and shutil.which("tesseract") and shutil.which("pdftoppm"):
+        name = os.path.basename(path)
+        if not sys.stderr.isatty():
+            progress(f"OCR {name}: {len(empty)} page(s) without text (~1 s each)…")
+        for k, i in enumerate(empty, 1):  # scanned pages: images only, no text layer
+            progress(f"OCR {name}: page {k}/{len(empty)}…", transient=True)
+            pages[i] = ocr_page(path, i + 1)
+        if sys.stderr.isatty() and not PROGRESS:
+            print("\r\033[K", end="", file=sys.stderr)
+    return [clean_text(p) for p in pages]
+
+
+def load_document(path):
+    """Return a list of page texts (index 0 = page 1)."""
+    if not os.path.isfile(path):
+        sys.exit(f"docchat: file not found: {path}")
+    ext = os.path.splitext(path)[1].lower()
+    try:
+        if ext == ".pdf":
+            cache = _cache_file(path)
+            try:
+                with open(cache) as f:
+                    pages = json.load(f)
+            except (OSError, ValueError):
+                pages = _load_pdf(path)
+                try:
+                    os.makedirs(CACHE, exist_ok=True)
+                    with open(cache, "w") as f:
+                        json.dump(pages, f)
+                except OSError:
+                    pass  # the cache is only a speed-up
+        elif ext == ".docx":
+            with zipfile.ZipFile(path) as z:
+                root = ET.fromstring(z.read("word/document.xml"))
+            ns = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+            paras = ["".join(t.text or "" for t in p.iter(ns + "t")) for p in root.iter(ns + "p")]
+            pages = [clean_text(p) for p in split_pseudo_pages("\n\n".join(paras))]
+        elif ext in (".html", ".htm"):
+            parser = _HTMLText()
+            with open(path, errors="replace") as f:
+                parser.feed(f.read())
+            pages = [clean_text(p) for p in split_pseudo_pages("".join(parser.parts))]
+        else:  # .txt, .md and anything else readable as text
+            with open(path, errors="replace") as f:
+                pages = [clean_text(p) for p in split_pseudo_pages(f.read())]
+    except (zipfile.BadZipFile, KeyError, ET.ParseError) as e:
+        sys.exit(f"docchat: cannot read {path} as {ext} ({e})")
+    if not any(p.strip() for p in pages):
+        hint = "it needs OCR: install tesseract" if ext == ".pdf" and not shutil.which("tesseract") else \
+            "OCR found no text either" if ext == ".pdf" else "the file is empty"
+        sys.exit(f"docchat: no text found in {path} ({hint})")
+    return pages
+
+
+def expand_inputs(inputs):
+    """Files as given; folders → their supported files (recursive, sorted, hidden entries skipped)."""
+    files = []
+    for p in inputs:
+        if os.path.isdir(p):
+            found = []
+            for root, dirs, names in os.walk(p):
+                dirs[:] = sorted(d for d in dirs if not d.startswith("."))
+                found += [os.path.join(root, n) for n in sorted(names)
+                          if not n.startswith(".") and os.path.splitext(n)[1].lower() in FORMATS]
+            if not found:
+                sys.exit(f"docchat: no supported files in {p} ({', '.join(sorted(FORMATS))})")
+            files += found
+        else:
+            files.append(p)
+    return list(dict.fromkeys(files))
+
+
+class Library:
+    """One or more documents as a flat list of pages; where[i] = (file name, page number)."""
+
+    def __init__(self, inputs, names=None):
+        files = expand_inputs([inputs] if isinstance(inputs, str) else inputs)
+        if names is None or len(names) != len(files):
+            names = [os.path.basename(f) for f in files]
+            if len(set(names)) < len(names):  # same name in two folders: use the relative path
+                names = [os.path.relpath(f) for f in files]
+        self.files, self.pages, self.where = [], [], []
+        for f, name in zip(files, names):
+            pages = load_document(f)
+            self.files.append((name, len(pages)))
+            self.pages += pages
+            self.where += [(name, n) for n in range(1, len(pages) + 1)]
+        self.multi = len(self.files) > 1
+        self.name = self.files[0][0] if not self.multi else f"{len(self.files)} documents"
+
+    def label(self, i):
+        name, n = self.where[i]
+        return f"{name} p. {n}" if self.multi else f"p. {n}"
+
+    def find(self, spec):
+        """'3-5' (single document) or 'name 3-5' → page indexes."""
+        name, _, rng = spec.strip().rpartition(" ")
+        if not self.multi:
+            return [n - 1 for n in parse_pages(rng, len(self.pages))]
+        if not name:
+            raise IndexError(f"with several documents, name the file first, e.g. '{self.files[0][0]} 3'")
+        hits = [f for f, _ in self.files if f.lower().startswith(name.lower())]
+        if not hits:
+            raise IndexError(f"no document named {name!r}: " + ", ".join(f for f, _ in self.files))
+        f, count = next((f, c) for f, c in self.files if f == hits[0])
+        return [self.where.index((f, n)) for n in parse_pages(rng, count)]
+
+
+# ── choosing what to read ────────────────────────────────────────────────────
+STOP = set("a an the of to in on for and or is are was were be by with as at it this that from what which who "
+           "how when where why does do did can could should would will about into than then there their its "
+           "if not no yes any all each per".split())
+
+
+def stem(w):
+    """Crude suffix stripping so "signed", "signing" and "signs" all match "sign"."""
+    for suf in ("ing", "ed", "es", "s", "ly"):
+        if w.endswith(suf) and len(w) - len(suf) >= 3 and not w.endswith("ss"):
+            w = w[:-len(suf)]
+            if len(w) > 3 and w[-1] == w[-2] and w[-1] not in "aeiouls":
+                w = w[:-1]  # running → run (but keep "install", "call")
+            return w
+    return w
+
+
+def words(t):
+    return [stem(w) for w in re.findall(r"[a-z0-9]+", t.lower()) if w not in STOP and len(w) > 1]
+
+
+def build_index(pages):
+    """Word counts per page, page lengths, average length, document frequencies: everything BM25 needs."""
+    docs = [Counter(words(p)) for p in pages]
+    lens = [sum(d.values()) for d in docs]
+    return docs, lens, sum(lens) / max(len(lens), 1), Counter(w for d in docs for w in d)
+
+
+def rank_pages(pages, query, k1=1.5, b=0.75, index=None):
+    """BM25 ranking of pages for a query (no embedding model needed). `index`: from build_index, to reuse."""
+    docs, lens, avg, df = index or build_index(pages)
+    q = words(query)
+    scores = []
+    for i, d in enumerate(docs):
+        s = 0.0
+        for w in q:
+            if w in d:
+                idf = math.log(1 + (len(docs) - df[w] + 0.5) / (df[w] + 0.5))
+                s += idf * d[w] * (k1 + 1) / (d[w] + k1 * (1 - b + b * lens[i] / (avg or 1)))
+        scores.append(s)
+    return sorted(range(len(pages)), key=lambda i: -scores[i])
+
+
+def select_pages(pages, query, exclude=(), index=None):
+    """All pages if they fit the budget; otherwise the best-ranked pages (plus neighbours), in page order.
+    `exclude`: pages already read (for a second search); `index`: a prebuilt build_index(pages)."""
+    if sum(map(len, pages)) <= DOC_BUDGET:
+        return list(range(len(pages))), False
+    budget = min(SEARCH_BUDGET, DOC_BUDGET)
+    chosen, used = set(), 0
+    for i in rank_pages(pages, query, index=index):
+        if i in exclude:
+            continue
+        for j in (i, i - 1, i + 1):  # a page and its neighbours: answers often straddle a page break
+            if 0 <= j < len(pages) and j not in chosen and j not in exclude and used + len(pages[j]) <= budget:
+                chosen.add(j)
+                used += len(pages[j])
+        if used > budget * 0.95:
+            break
+    return sorted(chosen), True
+
+
+def document_message(name, pages, idx, partial, where=None):
+    multi = where is not None and len({f for f, _ in where}) > 1
+    head = f"DOCUMENT{'S' if multi else ''}: {name} ({len(pages)} pages)" + \
+           (" — only the pages most relevant to the question are included" if partial else "")
+    mark = (lambda i: f"[{where[i][0]} · page {where[i][1]}]") if multi else (lambda i: f"[page {i + 1}]")
+    return head + "\n\n" + "\n\n".join(f"{mark(i)}\n{pages[i]}" for i in idx)
+
+
+# ── checking citations ───────────────────────────────────────────────────────
+def norm(t):
+    t = unicodedata.normalize("NFKC", t).lower()
+    t = t.replace("’", "'").replace("‘", "'").replace("“", '"').replace("”", '"')
+    t = re.sub(r"[‐-―]", "-", t)
+    t = re.sub(r"-\s*\n\s*", "", t)           # words hyphenated across a line break
+    return re.sub(r"\s+", " ", t).strip()
+
+
+def quote_in(quote, text):
+    """'exact' if the quote is in the text (after normalising), 'close' if ≥ 85% of its words appear in
+    order (PDF extraction noise), else None. '...' / '…' may skip words in the middle."""
+    nq, nt = norm(quote).strip(" .\"'"), norm(text)
+    parts = [p.strip(" .,;:\"'") for p in re.split(r"\.\.\.|…", nq) if p.strip(" .,;:\"'")]
+    if not parts:
+        return None
+    pos, exact = 0, True
+    for p in parts:
+        at = nt.find(p, pos)
+        if at < 0:
+            exact = False
+            break
+        pos = at + len(p)
+    if exact:
+        return "exact"
+    qt, tt = re.findall(r"\w+", nq), re.findall(r"\w+", nt)
+    if len(qt) < 4 or not tt:
+        return None
+    m = SequenceMatcher(None, tt, qt, autojunk=False)
+    matched = sum(bl.size for bl in m.get_matching_blocks())
+    return "close" if matched >= 0.85 * len(qt) else None
+
+
+def check(answer, pages, shown, where=None):
+    """Verify every citation. A quote found on a different page gets its page number corrected.
+    `where` (from Library) maps page indexes to (file, page) when several documents are open."""
+    multi = where is not None and len({f for f, _ in where}) > 1
+    first = where[0][0] if where else None
+
+    def unit(c):
+        page = c.get("page")
+        if not isinstance(page, int):
+            return None
+        if not multi:
+            return page - 1 if 1 <= page <= len(pages) else None
+        f = os.path.basename(str(c.get("file") or "")).lower()
+        return next((i for i, (name, n) in enumerate(where) if n == page and f and
+                     (os.path.basename(name).lower() == f or os.path.basename(name).lower().startswith(f))), None)
+
+    results, bad = [], []
+    for c in answer.get("citations", []):
+        quote, i = c.get("quote", ""), unit(c)
+        res = {"file": (where[i][0] if i is not None else c.get("file")) if multi else first,
+               "page": c.get("page"), "quote": quote, "status": "missing", "moved_from": None}
+        if i is not None:
+            hit = quote_in(quote, pages[i])
+            if hit:
+                res["status"] = hit
+        if res["status"] == "missing":
+            for j in shown:  # right quote, wrong page number (or file)?
+                hit = quote_in(quote, pages[j])
+                if hit:
+                    said = f"{c.get('file')} p. {c.get('page')}" if multi else c.get("page")
+                    res.update(status=hit, moved_from=said,
+                               file=where[j][0] if where else None, page=where[j][1] if where else j + 1)
+                    break
+        if res["status"] == "missing":
+            bad.append(res)
+        results.append(res)
+    if answer.get("found") and not results:
+        feedback = "You answered without citations. Add 1-4 exact quotes with page numbers."
+        return {"ok": False, "results": results, "feedback": feedback}
+    feedback = "\n".join(f"- The quote {r['quote']!r} does not appear on "
+                         f"{(str(r['file']) + ' ') if multi else ''}page {r['page']} or anywhere else in the "
+                         "document. Copy the words exactly as they appear, or remove that citation." for r in bad)
+    return {"ok": not bad, "results": results, "feedback": feedback}
+
+
+# ── asking ───────────────────────────────────────────────────────────────────
+def pick_model(requested):
+    if requested:
+        return requested
+    try:
+        data = json.load(urllib.request.urlopen(URL + "/models", timeout=5))["data"]
+    except (urllib.error.URLError, OSError, ValueError, KeyError):
+        sys.exit(f"docchat: no local LLM server at {URL}. Start it with: llm start")
+    loaded = [m["id"] for m in data if m.get("status", {}).get("value", "loaded") == "loaded"]
+    return loaded[0] if loaded else "coder"  # coder: the only model with 0 made-up answers in every evaluation run
+
+
+class ContextTooBig(Exception):
+    pass
+
+
+class Cancelled(Exception):
+    pass
+
+
+class Handle:
+    """Lets another thread abort a request in flight: llama-server stops reading the prompt when the
+    connection closes (measured: the next request then starts within ~1 s instead of waiting)."""
+
+    def __init__(self):
+        self.cancelled, self.sock = False, None
+
+    def cancel(self):
+        self.cancelled = True
+        if self.sock:
+            try:
+                self.sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+
+def _post(body, handle=None, on_text=None):
+    """POST a chat completion; returns the reply text. Streams when on_text is given (called with the text so far)."""
+    u = urllib.parse.urlparse(URL)
+    conn = http.client.HTTPConnection(u.hostname, u.port or 80, timeout=900)
+    body = {**body, "stream": bool(on_text)}
+    try:
+        conn.request("POST", "/v1/chat/completions", json.dumps(body).encode(), {"Content-Type": "application/json"})
+        if handle:
+            handle.sock = conn.sock
+            if handle.cancelled:
+                raise Cancelled()
+        r = conn.getresponse()
+        if r.status != 200:
+            detail = r.read().decode(errors="replace")
+            if "context" in detail.lower() and ("exceed" in detail.lower() or "size" in detail.lower()):
+                raise ContextTooBig()
+            sys.exit(f"docchat: server error {r.status}: {detail[:200]}")
+        if not on_text:
+            reply = json.load(r)
+            if "timings" in reply:
+                TIMINGS.append(reply["timings"])
+            return reply["choices"][0]["message"]["content"] or ""
+        text, last = "", 0.0
+        for line in r:
+            if not line.startswith(b"data: {"):
+                continue
+            chunk = json.loads(line[6:])
+            if "timings" in chunk:
+                TIMINGS.append(chunk["timings"])
+            delta = (chunk.get("choices") or [{}])[0].get("delta", {}).get("content")
+            if delta:
+                text += delta
+                if time.time() - last > 0.08:  # at most ~12 updates per second
+                    on_text(text)
+                    last = time.time()
+        on_text(text)
+        return text
+    except (OSError, http.client.HTTPException) as e:
+        if handle and handle.cancelled:
+            raise Cancelled()
+        sys.exit(f"docchat: cannot reach {URL} ({e}). Start the server with: llm start")
+    finally:
+        conn.close()
+
+
+def _body(model, messages, max_tokens):
+    return {"model": model, "temperature": 0.2, "max_tokens": max_tokens, "messages": messages,
+            "chat_template_kwargs": {"enable_thinking": False, "reasoning_effort": "low"}}
+
+
+def ask_json(model, messages, schema=None, max_tokens=1500, on_text=None):
+    body = {**_body(model, messages, max_tokens),
+            "response_format": {"type": "json_schema", "json_schema": {"name": "answer", "schema": schema or answer_schema()}}}
+    text = _post(body, on_text=on_text)
+    try:
+        return json.loads(text), text
+    except ValueError:
+        return None, text
+
+
+def partial_answer(raw):
+    """The "answer" string of a JSON reply that is still being written (for showing it as it streams)."""
+    m = re.search(r'"answer"\s*:\s*"', raw)
+    if not m:
+        return ""
+    s, out, i = raw[m.end():], [], 0
+    esc = {"n": "\n", "t": "\t", '"': '"', "\\": "\\", "/": "/", "b": "\b", "f": "\f", "r": "\r"}
+    while i < len(s) and s[i] != '"':
+        if s[i] == "\\":
+            if i + 1 >= len(s) or (s[i + 1] == "u" and i + 6 > len(s)):
+                break
+            if s[i + 1] == "u":
+                out.append(chr(int(s[i + 2:i + 6], 16)))
+                i += 6
+                continue
+            out.append(esc.get(s[i + 1], s[i + 1]))
+            i += 2
+            continue
+        out.append(s[i])
+        i += 1
+    return "".join(out)
+
+
+def search_keywords(model, question, context=""):
+    """Ask the model which words the answer passage probably contains (synonyms, technical terms):
+    keyword search only finds the document's own words, and users rarely know them."""
+    prompt = ("A long document will be searched by KEYWORD to find the passage that answers the question below. "
+              "List up to 12 single words or short phrases likely to appear in that passage: the question's key "
+              "terms, synonyms, the more formal or technical words a manual would use, and alternative spellings."
+              + (f"\nEarlier in the conversation: {context}" if context else "") + f"\nQuestion: {question}")
+    try:
+        got, _ = ask_json(model, [{"role": "user", "content": prompt}], KEYWORDS_SCHEMA, max_tokens=300)
+    except ContextTooBig:
+        return ""
+    return " ".join(str(k) for k in (got or {}).get("keywords", []))[:600]
+
+
+class Chat:
+    def __init__(self, inputs, model, names=None):
+        self.lib = Library(inputs, names)
+        self.pages, self.where, self.name = self.lib.pages, self.lib.where, self.lib.name
+        self.model = model
+        self.history = []     # (question, answer text) pairs for follow-ups
+        self.on_text = None   # optional callback(answer so far) while the model writes (docchat-ui streams it)
+        self._index = None
+
+    @property
+    def big(self):
+        return sum(map(len, self.pages)) > DOC_BUDGET
+
+    @property
+    def index(self):
+        if self._index is None:
+            self._index = build_index(self.pages)
+        return self._index
+
+    def _messages(self, question, idx, partial):
+        # document first and identical across turns → llama-server reuses its cache for follow-ups
+        base = [{"role": "system", "content": system_prompt(self.lib.multi)},
+                {"role": "user", "content": document_message(self.name, self.pages, idx, partial, self.where)},
+                {"role": "assistant", "content": "I have read the document. Ask your question."}]
+        for q, a in self.history[-6:]:
+            base += [{"role": "user", "content": q}, {"role": "assistant", "content": a[:800]}]
+        return base + [{"role": "user", "content": question}]
+
+    def warm(self, handle=None):
+        """Read the documents into the server's cache before the first question, so it is answered in seconds.
+        Only for documents read whole (a searched document's pages depend on the question). The request is the
+        real prompt up to the question, so the question reuses all of it; `handle` can cancel it midway.
+        Returns the seconds spent, or None if there is nothing to warm."""
+        if self.big:
+            return None
+        t0 = time.time()
+        messages = self._messages(".", list(range(len(self.pages))), False)
+        _post(_body(self.model, messages, 1), handle)
+        return time.time() - t0
+
+    def ask(self, question):
+        context = " ".join(q for q, _ in self.history[-2:])
+        query, keywords = f"{question} {context}", ""
+        if self.big and EXPAND:
+            progress("choosing search words…")
+            keywords = search_keywords(self.model, question, context)
+            query = f"{question} {question} {context} {keywords}"  # the question's own words count double
+        res = self._ask_fitting(question, query, ())
+        if SECOND_SEARCH and res["partial"] and not res.get("found"):
+            progress("not in those pages; searching further…")
+            first = self.history.pop()
+            res2 = self._ask_fitting(question, query, set(res["pages_read_idx"]))
+            if res2 and res2.get("found"):
+                res = res2
+            else:
+                if res2:
+                    self.history.pop()
+                self.history.append(first)
+            res["searches"] = 2
+        res["search_words"] = keywords
+        return res
+
+    def _ask_fitting(self, question, query, exclude):
+        global DOC_BUDGET, SEARCH_BUDGET
+        for _ in range(3):  # shrink the document share if the server reports the context is too small
+            idx, partial = select_pages(self.pages, query, exclude, self.index)
+            if not idx:
+                return None
+            try:
+                return self._ask(question, idx, partial)
+            except ContextTooBig:
+                DOC_BUDGET, SEARCH_BUDGET = int(DOC_BUDGET * 0.6), int(SEARCH_BUDGET * 0.6)
+                progress("document too big for the context; reading fewer pages…")
+        sys.exit("docchat: the document doesn't fit the model's context even when reduced")
+
+    def _ask(self, question, idx, partial, record=True):
+        messages = self._messages(question, idx, partial)
+        answer, report = None, None
+        stream = (lambda raw: self.on_text(partial_answer(raw))) if self.on_text else None
+        for attempt in range(1, ATTEMPTS + 1):
+            progress(f"reading {len(idx)}/{len(self.pages)} pages with {self.model}"
+                     f"{f' (retry {attempt - 1})' if attempt > 1 else ''}…")
+            got, raw = ask_json(self.model, messages, answer_schema(self.lib.multi), on_text=stream)
+            if got is None:
+                messages = messages + [{"role": "assistant", "content": raw[:1500]},
+                                       {"role": "user", "content": "That reply was cut off or not valid JSON. "
+                                                                   "Answer again, more briefly."}]
+                continue
+            answer, report = got, check(got, self.pages, idx, self.where)
+            if report["ok"]:
+                break
+            messages = messages + [{"role": "assistant", "content": raw},
+                                   {"role": "user", "content": "Some citations failed the check:\n"
+                                    f"{report['feedback']}\nAnswer again in the same JSON format."}]
+        if answer is None:
+            sys.exit("docchat: the model did not return a valid answer; try again or use --model chat")
+        if record:
+            self.history.append((question, answer.get("answer", "")))
+        return {**answer, "verified": report["ok"], "checks": report["results"], "attempts": attempt,
+                "pages_read": [self.lib.label(i) if self.lib.multi else i + 1 for i in idx],
+                "pages_read_idx": idx, "partial": partial, "multi": self.lib.multi, "searches": 1}
+
+    def summarize(self):
+        """Whole-document summary. Small documents: one question. Big ones: summarise each ~100k-character
+        chunk with checked citations, then combine the chunk notes into one summary (map-reduce)."""
+        ask = ("Summarise {what}: its purpose and its main points, in 5-8 bullet points, each with a citation.")
+        if not self.big:
+            return self.ask(ask.format(what="the documents" if self.lib.multi else "this document"))
+        chunks, cur, size = [], [], 0
+        for i, p in enumerate(self.pages):
+            if cur and size + len(p) > SUMMARY_CHUNK:
+                chunks.append(cur)
+                cur, size = [], 0
+            cur.append(i)
+            size += len(p)
+        chunks.append(cur)
+        notes, checks = [], []
+        on_text, self.on_text = self.on_text, None  # parts are notes, not the answer: stream only the final step
+        for k, idx in enumerate(chunks, 1):
+            progress(f"summarising part {k}/{len(chunks)} ({self.lib.label(idx[0])}–{self.lib.label(idx[-1])})…")
+            res = self._ask("List the 3-5 most important points of these pages as short bullet points, each with "
+                            "one citation. Set found to true.", idx, True, record=False)
+            good = [c for c in res["checks"] if c["status"] != "missing"]
+            notes.append(f"Part {k} ({self.lib.label(idx[0])} to {self.lib.label(idx[-1])}):\n{res['answer']}\n"
+                         + "\n".join(f"  quote ({c['file'] + ' ' if self.lib.multi else ''}page {c['page']}): "
+                                     f"\"{c['quote']}\"" for c in good))
+            checks += good
+        progress(f"combining {len(chunks)} parts…")
+        prompt = ("Below are notes on every part of a long document, each with verified quotes. Write the summary of "
+                  "the WHOLE document: its purpose and main points, in 6-10 bullet points covering all parts. Mention "
+                  "the page of each point like (p. 12). Cite only quotes that appear in the notes, copied exactly, "
+                  "with their page numbers. Write about the document itself; don't mention the notes or the parts."
+                  "\n\n" + "\n\n".join(notes))
+        messages = [{"role": "system", "content": system_prompt(self.lib.multi)}, {"role": "user", "content": prompt}]
+        got, raw, report = None, "", None
+        self.on_text = on_text
+        stream = (lambda raw: on_text(partial_answer(raw))) if on_text else None
+        for attempt in range(1, ATTEMPTS + 1):
+            got, raw = ask_json(self.model, messages, answer_schema(self.lib.multi), max_tokens=2500, on_text=stream)
+            if got is None:
+                continue
+            report = check(got, self.pages, range(len(self.pages)), self.where)
+            if report["ok"]:
+                break
+            messages = messages + [{"role": "assistant", "content": raw},
+                                   {"role": "user", "content": f"Some citations failed the check:\n{report['feedback']}"
+                                                               "\nAnswer again in the same JSON format."}]
+        if got is None:
+            sys.exit("docchat: the model did not return a valid summary; try again")
+        # the combined summary cites only a few quotes; add the already-verified part quote for every other
+        # page it mentions, so each bullet has evidence
+        text = got.get("answer", "")
+        if self.lib.multi:
+            mentioned = {(f, int(n)) for f, n in re.findall(r"([\w.\-]+) p\. ?(\d+)", text)}
+            key = lambda c: (c["file"], c["page"])  # noqa: E731
+        else:
+            mentioned = {int(n) for n in re.findall(r"\bpp?\. ?(\d+)", text)}
+            key = lambda c: c["page"]  # noqa: E731
+        have = {key(c) for c in report["results"] if c["status"] != "missing"}
+        for c in checks:
+            if key(c) in mentioned and key(c) not in have:
+                report["results"].append(c)
+                have.add(key(c))
+        return {**got, "found": True, "verified": report["ok"], "checks": report["results"], "attempts": attempt,
+                "pages_read": "all", "pages_read_idx": list(range(len(self.pages))), "partial": False,
+                "multi": self.lib.multi, "searches": 1, "parts": len(chunks)}
+
+
+# ── output ───────────────────────────────────────────────────────────────────
+def show(res):
+    if not res.get("found"):
+        print(f"\n{Y}Not found in the document.{N} {res.get('answer', '')}\n")
+    else:
+        print(f"\n{res['answer']}\n")
+    for c in res["checks"]:
+        mark = {"exact": f"{G}✓{N}", "close": f"{G}≈{N}"}.get(c["status"], f"{R}✗{N}")
+        said = c["moved_from"]
+        moved = f" {D}(model said {said if isinstance(said, str) else f'p. {said}'}){N}" if said else ""
+        where = f"{c['file']} p. {c['page']}" if res.get("multi") else f"p. {c['page']}"
+        quote = c["quote"] if len(c["quote"]) < 160 else c["quote"][:157] + "…"
+        print(f"  {mark} {where}{moved}  {D}“{quote}”{N}")
+    if res["checks"]:
+        n_bad = sum(c["status"] == "missing" for c in res["checks"])
+        status = f"{G}all quotes found in the document{N}" if not n_bad else \
+            f"{R}{n_bad} quote(s) could not be found in the document — treat those claims with care{N}"
+        print(f"\n  {status}")
+    if res.get("partial"):
+        extra = " (searched twice)" if res.get("searches", 1) > 1 else ""
+        print(f"  {D}large document: read {len(res['pages_read'])} of the most relevant pages{extra}{N}")
+    if res.get("parts"):
+        print(f"  {D}summarised in {res['parts']} parts, then combined{N}")
+    print()
+
+
+def parse_pages(spec, total):
+    out = set()
+    for part in spec.split(","):
+        a, _, b = part.partition("-")
+        lo, hi = int(a), int(b or a)
+        out.update(range(max(1, lo), min(total, hi) + 1))
+    if not out:
+        raise IndexError(f"no such page: the document has {total} page{'s' * (total != 1)}")
+    return sorted(out)
+
+
+def _quietly(fn):
+    try:
+        fn()
+    except (Exception, SystemExit):
+        pass  # a failed warm-up only means the first question reads the document itself
+
+
+def print_pages(lib, spec):
+    for i in lib.find(spec):
+        name, n = lib.where[i]
+        print(f"{B}── {name + ' · ' if lib.multi else ''}page {n} ──{N}\n{lib.pages[i]}\n")
+
+
+def split_args(args):
+    """Positional arguments are files/folders, then optionally the question (anything that isn't a path)."""
+    if len(args) > 1 and not os.path.exists(args[-1]):
+        last = args[-1]
+        looks_like_file = " " not in last and os.path.splitext(last)[1].lower() in FORMATS
+        if not looks_like_file:
+            return args[:-1], last
+    return args, None
+
+
+def main():
+    p = argparse.ArgumentParser(prog="docchat", description=__doc__.split("\n\n")[0],
+                                formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__.split("\n\n", 1)[1])
+    p.add_argument("inputs", nargs="+", metavar="FILE", help="files or folders, then optionally the question")
+    p.add_argument("--summary", action="store_true", help="summarise the document(s), with citations")
+    p.add_argument("--pages", metavar="N-M", help="print extracted text and exit (several files: 'name N-M')")
+    p.add_argument("--model", help="coder, fast or chat (default: the loaded model)")
+    p.add_argument("--json", action="store_true", help="machine-readable output")
+    a = p.parse_args()
+    files, question = split_args(a.inputs)
+
+    if a.pages:
+        lib = Library(files)
+        try:
+            print_pages(lib, a.pages)
+        except ValueError:
+            sys.exit("docchat: --pages expects numbers like 3, 3-5 or 1,4-6")
+        except IndexError as e:
+            sys.exit(f"docchat: {e}")
+        return 0
+    if question is not None and not question.strip():
+        sys.exit("docchat: the question is empty")
+
+    chat = Chat(files, None)  # load (and validate) the documents before touching the server
+    chat.model = pick_model(a.model)
+    total_chars = sum(map(len, chat.pages))
+    if not a.json:
+        mode = "whole document" if not chat.big else "large: searched per question"
+        what = chat.name if not chat.lib.multi else \
+            f"{chat.name} ({', '.join(f'{f} {n}p' for f, n in chat.lib.files[:6])}{', …' * (len(chat.lib.files) > 6)})"
+        print(f"{D}{what}: {len(chat.pages)} pages, {total_chars:,} characters ({mode}){N}", file=sys.stderr)
+
+    if a.summary and not question:
+        res = chat.summarize()
+    elif question:
+        res = chat.ask(question)
+    else:
+        res = None
+    if res:
+        res.pop("pages_read_idx", None)
+        if a.json:
+            print(json.dumps(res, indent=2))
+        else:
+            show(res)
+        return 0 if res["verified"] or not res.get("found") else 1
+
+    pages_help = "/pages N" if not chat.lib.multi else "/pages FILE N"
+    print(f"Ask about {B}{chat.name}{N}. Commands: {pages_help}  (show a page)   /files   /quit")
+    if not chat.big:  # read the document while the first question is typed; that question then reuses it
+        threading.Thread(target=lambda: _quietly(chat.warm), daemon=True).start()
+        print(f"{D}(reading the document in the background, so the first answer comes quickly){N}")
+    print()
+    while True:
+        try:
+            q = input(f"{B}?{N} ").strip()
+        except EOFError:
+            print()
+            return 0
+        if not q:
+            continue
+        if q in ("/q", "/quit", "/exit"):
+            return 0
+        if q == "/files":
+            for f, n in chat.lib.files:
+                print(f"  {f}  ({n} page{'s' * (n != 1)})")
+            continue
+        if q.startswith("/pages"):
+            try:
+                print_pages(chat.lib, q.split(maxsplit=1)[1])
+            except IndexError as e:
+                print(e if e.args else f"usage: {pages_help}")
+            except ValueError:
+                print(f"usage: {pages_help}")
+            continue
+        res = chat.ask(q)
+        res.pop("pages_read_idx", None)
+        show(res)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        sys.exit("\ncancelled")

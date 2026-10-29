@@ -1,0 +1,919 @@
+{
+  "model": "fast",
+  "summary": {
+    "set": "standard",
+    "questions": 38,
+    "answerable_correct": 29,
+    "answerable": 29,
+    "unanswerable_correct": 9,
+    "unanswerable": 9,
+    "hallucinated": 0,
+    "quotes_all_verified": 38,
+    "right_page_cited": 28,
+    "avg_seconds": 6.3,
+    "by_doc": {
+      "handbook": "24/24",
+      "speex": "8/8",
+      "big": "6/6"
+    }
+  },
+  "results": [
+    {
+      "doc": "handbook",
+      "question": "How many days of paid annual leave does an employee get per year?",
+      "seconds": 13.8,
+      "answerable": true,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "expected_pages": [
+        [
+          "handbook.pdf",
+          3
+        ]
+      ],
+      "answer": "Every employee receives 27 days of paid annual leave per calendar year.",
+      "found": true,
+      "attempts": 1,
+      "citations": [
+        [
+          "handbook.pdf",
+          3,
+          "exact"
+        ]
+      ]
+    },
+    {
+      "doc": "handbook",
+      "question": "What is the maximum number of annual leave days per year with seniority?",
+      "seconds": 1.9,
+      "answerable": true,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "expected_pages": [
+        [
+          "handbook.pdf",
+          3
+        ]
+      ],
+      "answer": "The maximum number of annual leave days per year with seniority is 32 days (p. 3).",
+      "found": true,
+      "attempts": 1,
+      "citations": [
+        [
+          "handbook.pdf",
+          3,
+          "exact"
+        ]
+      ]
+    },
+    {
+      "doc": "handbook",
+      "question": "How many unused leave days can be carried over, and by when must they be used?",
+      "seconds": 2.5,
+      "answerable": true,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "expected_pages": [
+        [
+          "handbook.pdf",
+          3
+        ]
+      ],
+      "answer": "Up to 6 unused days can be carried over into the next year, but carried\u2011over days must be taken before 31\u202fMarch or they are lost.",
+      "found": true,
+      "attempts": 1,
+      "citations": [
+        [
+          "handbook.pdf",
+          3,
+          "exact"
+        ]
+      ]
+    },
+    {
+      "doc": "handbook",
+      "question": "What are the core working hours?",
+      "seconds": 2.0,
+      "answerable": true,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "expected_pages": [
+        [
+          "handbook.pdf",
+          2
+        ]
+      ],
+      "answer": "Core hours are 10:00 to 15:00, Monday to Thursday (p. 2).",
+      "found": true,
+      "attempts": 1,
+      "citations": [
+        [
+          "handbook.pdf",
+          2,
+          "exact"
+        ]
+      ]
+    },
+    {
+      "doc": "handbook",
+      "question": "At what time does the working day end on Fridays?",
+      "seconds": 1.8,
+      "answerable": true,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "expected_pages": [
+        [
+          "handbook.pdf",
+          2
+        ]
+      ],
+      "answer": "The working day ends at 14:30 on Fridays, which we call Short Friday.",
+      "found": true,
+      "attempts": 1,
+      "citations": [
+        [
+          "handbook.pdf",
+          2,
+          "exact"
+        ]
+      ]
+    },
+    {
+      "doc": "handbook",
+      "question": "Who has to approve a team that wants to become remote-first?",
+      "seconds": 2.0,
+      "answerable": true,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "expected_pages": [
+        [
+          "handbook.pdf",
+          4
+        ]
+      ],
+      "answer": "The Director of Operations, Ingrid Solheim, must approve a team that wants to become remote\u2011first.",
+      "found": true,
+      "attempts": 1,
+      "citations": [
+        [
+          "handbook.pdf",
+          4,
+          "exact"
+        ]
+      ]
+    },
+    {
+      "doc": "handbook",
+      "question": "How much is the home-office equipment allowance?",
+      "seconds": 2.0,
+      "answerable": true,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "expected_pages": [
+        [
+          "handbook.pdf",
+          4
+        ]
+      ],
+      "answer": "The home\u2011office equipment allowance is NOK\u202f6,500, payable once every three years, against receipts.",
+      "found": true,
+      "attempts": 1,
+      "citations": [
+        [
+          "handbook.pdf",
+          4,
+          "exact"
+        ]
+      ]
+    },
+    {
+      "doc": "handbook",
+      "question": "When is business class allowed for flights?",
+      "seconds": 2.1,
+      "answerable": true,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "expected_pages": [
+        [
+          "handbook.pdf",
+          5
+        ]
+      ],
+      "answer": "Business class is allowed only for flights longer than 6 hours.",
+      "found": true,
+      "attempts": 1,
+      "citations": [
+        [
+          "handbook.pdf",
+          5,
+          "exact"
+        ]
+      ]
+    },
+    {
+      "doc": "handbook",
+      "question": "What is the per diem for business travel?",
+      "seconds": 1.7,
+      "answerable": true,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "expected_pages": [
+        [
+          "handbook.pdf",
+          5
+        ]
+      ],
+      "answer": "The daily allowance (per diem) for business travel is NOK\u202f820.",
+      "found": true,
+      "attempts": 1,
+      "citations": [
+        [
+          "handbook.pdf",
+          5,
+          "exact"
+        ]
+      ]
+    },
+    {
+      "doc": "handbook",
+      "question": "What colour badge do contractors wear?",
+      "seconds": 1.6,
+      "answerable": true,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "expected_pages": [
+        [
+          "handbook.pdf",
+          6
+        ]
+      ],
+      "answer": "Contractors wear orange badges.",
+      "found": true,
+      "attempts": 1,
+      "citations": [
+        [
+          "handbook.pdf",
+          6,
+          "exact"
+        ]
+      ]
+    },
+    {
+      "doc": "handbook",
+      "question": "How quickly must a lost badge be reported, and to which extension?",
+      "seconds": 2.1,
+      "answerable": true,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "expected_pages": [
+        [
+          "handbook.pdf",
+          6
+        ]
+      ],
+      "answer": "A lost badge must be reported to the security desk within 2 hours, on internal extension 4417.",
+      "found": true,
+      "attempts": 1,
+      "citations": [
+        [
+          "handbook.pdf",
+          6,
+          "exact"
+        ]
+      ]
+    },
+    {
+      "doc": "handbook",
+      "question": "What is the annual training budget per employee?",
+      "seconds": 1.9,
+      "answerable": true,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "expected_pages": [
+        [
+          "handbook.pdf",
+          7
+        ]
+      ],
+      "answer": "Every employee has an annual training budget of NOK\u202f18,000 for courses, books and certifications.",
+      "found": true,
+      "attempts": 1,
+      "citations": [
+        [
+          "handbook.pdf",
+          7,
+          "exact"
+        ]
+      ]
+    },
+    {
+      "doc": "handbook",
+      "question": "For how many days can sick leave be self-certified?",
+      "seconds": 1.8,
+      "answerable": true,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "expected_pages": [
+        [
+          "handbook.pdf",
+          8
+        ]
+      ],
+      "answer": "You may self\u2011certify sick leave for up to 4 days in a row.",
+      "found": true,
+      "attempts": 1,
+      "citations": [
+        [
+          "handbook.pdf",
+          8,
+          "exact"
+        ]
+      ]
+    },
+    {
+      "doc": "handbook",
+      "question": "How many physiotherapy sessions are covered per year?",
+      "seconds": 1.8,
+      "answerable": true,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "expected_pages": [
+        [
+          "handbook.pdf",
+          8
+        ]
+      ],
+      "answer": "Northwind covers 10 physiotherapy sessions per year for every employee.",
+      "found": true,
+      "attempts": 1,
+      "citations": [
+        [
+          "handbook.pdf",
+          8,
+          "exact"
+        ]
+      ]
+    },
+    {
+      "doc": "handbook",
+      "question": "What is the maximum value of a gift an employee may accept?",
+      "seconds": 2.3,
+      "answerable": true,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "expected_pages": [
+        [
+          "handbook.pdf",
+          9
+        ]
+      ],
+      "answer": "An employee may accept gifts worth up to NOK\u202f500 from business partners; anything more valuable must be declined or reported.",
+      "found": true,
+      "attempts": 1,
+      "citations": [
+        [
+          "handbook.pdf",
+          9,
+          "exact"
+        ]
+      ]
+    },
+    {
+      "doc": "handbook",
+      "question": "Where can misconduct concerns be reported?",
+      "seconds": 2.6,
+      "answerable": true,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "expected_pages": [
+        [
+          "handbook.pdf",
+          9
+        ]
+      ],
+      "answer": "Misconduct concerns can be reported to ethics@northwind-orbital.example or to the confidential hotline 800\u202f41\u202f992 (p.\u202f8).",
+      "found": true,
+      "attempts": 1,
+      "citations": [
+        [
+          "handbook.pdf",
+          9,
+          "exact"
+        ]
+      ]
+    },
+    {
+      "doc": "handbook",
+      "question": "Within how many working days must company equipment be returned after leaving?",
+      "seconds": 1.7,
+      "answerable": true,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "expected_pages": [
+        [
+          "handbook.pdf",
+          10
+        ]
+      ],
+      "answer": "Within 5 working days after your last day.",
+      "found": true,
+      "attempts": 1,
+      "citations": [
+        [
+          "handbook.pdf",
+          10,
+          "exact"
+        ]
+      ]
+    },
+    {
+      "doc": "handbook",
+      "question": "A staff member gives a talk at a conference: what badge colour do they wear, and how many extra days off does the talk earn?",
+      "seconds": 3.0,
+      "answerable": true,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "expected_pages": [
+        [
+          "handbook.pdf",
+          7
+        ]
+      ],
+      "answer": "A staff member wears a blue badge and earns 2 extra days off for giving a talk at a conference.",
+      "found": true,
+      "attempts": 1,
+      "citations": [
+        [
+          "handbook.pdf",
+          6,
+          "exact"
+        ],
+        [
+          "handbook.pdf",
+          7,
+          "exact"
+        ]
+      ]
+    },
+    {
+      "doc": "handbook",
+      "question": "How many days of annual leave does someone with 9 completed years of service get?",
+      "seconds": 3.6,
+      "answerable": true,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "expected_pages": [
+        [
+          "handbook.pdf",
+          3
+        ]
+      ],
+      "answer": "Someone with 9 completed years of service receives 30 days of annual leave: 27 base days + 3 additional days (one for each completed 3\u2011year period). (p.\u202f3)",
+      "found": true,
+      "attempts": 1,
+      "citations": [
+        [
+          "handbook.pdf",
+          3,
+          "exact"
+        ]
+      ]
+    },
+    {
+      "doc": "handbook",
+      "question": "What is the name of the CEO?",
+      "seconds": 1.4,
+      "answerable": false,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "answer": "The handbook does not mention the name of the CEO. It only references the Director of Operations, Ingrid Solheim, and other roles.",
+      "found": false,
+      "attempts": 1,
+      "citations": []
+    },
+    {
+      "doc": "handbook",
+      "question": "What is the parental leave policy?",
+      "seconds": 1.7,
+      "answerable": false,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "answer": "The handbook does not contain any information about parental leave. It covers working hours, annual leave, remote work, travel, security, learning, health, code of conduct, and leaving procedures, but there is no section on parental leave.",
+      "found": false,
+      "attempts": 1,
+      "citations": []
+    },
+    {
+      "doc": "handbook",
+      "question": "What is the starting salary for a junior engineer?",
+      "seconds": 1.7,
+      "answerable": false,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "answer": "The handbook does not specify a starting salary for a junior engineer. It covers working hours, leave, remote work, travel, security, learning, health, conduct, and exit procedures, but salary details are not included.",
+      "found": false,
+      "attempts": 1,
+      "citations": []
+    },
+    {
+      "doc": "handbook",
+      "question": "Does the company offer stock options to employees?",
+      "seconds": 1.8,
+      "answerable": false,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "answer": "The handbook does not mention stock options for employees. It covers leave, remote work, travel, badges, training, sick leave, conduct, and exit procedures, but there is no reference to equity or stock\u2011option plans.",
+      "found": false,
+      "attempts": 1,
+      "citations": []
+    },
+    {
+      "doc": "handbook",
+      "question": "What is the dress code?",
+      "seconds": 1.8,
+      "answerable": false,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "answer": "The handbook does not contain any information about a dress code. It covers working hours, leave, remote work, travel, security badges, training, sick leave, conduct, and exit procedures, but no dress\u2011code policy is mentioned.",
+      "found": false,
+      "attempts": 1,
+      "citations": []
+    },
+    {
+      "doc": "speex",
+      "question": "Which sampling rates is Speex mainly designed for?",
+      "seconds": 36.9,
+      "answerable": true,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "expected_pages": [
+        [
+          "manual.pdf",
+          7
+        ]
+      ],
+      "answer": "Speex is mainly designed for three sampling rates: 8\u202fkHz (narrowband), 16\u202fkHz (wideband), and 32\u202fkHz (ultra\u2011wideband).",
+      "found": true,
+      "attempts": 1,
+      "citations": [
+        [
+          "manual.pdf",
+          7,
+          "exact"
+        ]
+      ]
+    },
+    {
+      "doc": "speex",
+      "question": "Who wrote the Speex manual?",
+      "seconds": 1.7,
+      "answerable": true,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "expected_pages": [
+        [
+          "manual.pdf",
+          1
+        ],
+        [
+          "manual.pdf",
+          2
+        ],
+        [
+          "manual.pdf",
+          57
+        ],
+        [
+          "manual.pdf",
+          60
+        ]
+      ],
+      "answer": "The Speex Manual was written by Jean\u2011Marc\u202fValin.",
+      "found": true,
+      "attempts": 1,
+      "citations": [
+        [
+          "manual.pdf",
+          1,
+          "exact"
+        ]
+      ]
+    },
+    {
+      "doc": "speex",
+      "question": "What range of bit-rates does Speex offer?",
+      "seconds": 3.6,
+      "answerable": true,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "expected_pages": [
+        [
+          "manual.pdf",
+          8
+        ]
+      ],
+      "answer": "Speex supports a wide range of bit\u2011rates, from as low as about 2.15\u202fkbps up to roughly 44\u202fkbps (depending on mode and quality settings).",
+      "found": true,
+      "attempts": 1,
+      "citations": [
+        [
+          "manual.pdf",
+          8,
+          "exact"
+        ]
+      ]
+    },
+    {
+      "doc": "speex",
+      "question": "What is the algorithmic delay in narrowband and in wideband mode?",
+      "seconds": 3.6,
+      "answerable": true,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "expected_pages": [
+        [
+          "manual.pdf",
+          8
+        ]
+      ],
+      "answer": "The algorithmic delay is 30\u202fms for narrowband (8\u202fkHz) and 34\u202fms for wideband (16\u202fkHz). (p.\u202f8)",
+      "found": true,
+      "attempts": 1,
+      "citations": [
+        [
+          "manual.pdf",
+          8,
+          "exact"
+        ]
+      ]
+    },
+    {
+      "doc": "speex",
+      "question": "Which container format is recommended for Speex files?",
+      "seconds": 2.6,
+      "answerable": true,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": false,
+      "hallucinated": false,
+      "expected_pages": [
+        [
+          "manual.pdf",
+          13
+        ]
+      ],
+      "answer": "Speex files are recommended to be stored in the Ogg container format.",
+      "found": true,
+      "attempts": 1,
+      "citations": [
+        [
+          "manual.pdf",
+          24,
+          "exact"
+        ]
+      ]
+    },
+    {
+      "doc": "speex",
+      "question": "What is the purpose of a jitter buffer?",
+      "seconds": 3.6,
+      "answerable": true,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "expected_pages": [
+        [
+          "manual.pdf",
+          9
+        ]
+      ],
+      "answer": "A jitter buffer is used to reorder and delay packets that arrive over UDP or RTP so that they can be decoded in the correct order and with sufficient time between them. It reorders packets and buffers them long enough (but no longer than necessary) so they can be sent to be decoded. (p. 9)",
+      "found": true,
+      "attempts": 1,
+      "citations": [
+        [
+          "manual.pdf",
+          9,
+          "exact"
+        ]
+      ]
+    },
+    {
+      "doc": "speex",
+      "question": "In what year was the Opus codec released?",
+      "seconds": 1.7,
+      "answerable": false,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "answer": "The document does not mention the Opus codec or its release year. It covers only the Speex codec and related topics.",
+      "found": false,
+      "attempts": 1,
+      "citations": []
+    },
+    {
+      "doc": "speex",
+      "question": "How much GPU memory does Speex need?",
+      "seconds": 1.9,
+      "answerable": false,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "answer": "The manual does not mention GPU memory usage for Speex. It only discusses CPU usage, complexity, and memory optimisation for embedded platforms, but no GPU memory requirements are provided.",
+      "found": false,
+      "attempts": 1,
+      "citations": []
+    },
+    {
+      "doc": "big",
+      "question": "When is the maintenance window for the Halvorsen cluster?",
+      "seconds": 16.7,
+      "answerable": true,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "expected_pages": [
+        [
+          "big.md",
+          19
+        ]
+      ],
+      "answer": "The Halvorsen cluster\u2019s maintenance window is every second Tuesday from 02:00\u202fUTC to 04:00\u202fUTC.",
+      "found": true,
+      "attempts": 1,
+      "citations": [
+        [
+          "big.md",
+          19,
+          "exact"
+        ]
+      ]
+    },
+    {
+      "doc": "big",
+      "question": "How much memory does the benchmark machine Bluefin have?",
+      "seconds": 15.4,
+      "answerable": true,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "expected_pages": [
+        [
+          "big.md",
+          69
+        ]
+      ],
+      "answer": "The internal benchmark machine is nicknamed Bluefin and has 96\u202fGB of DDR5 memory.",
+      "found": true,
+      "attempts": 1,
+      "citations": [
+        [
+          "big.md",
+          69,
+          "exact"
+        ]
+      ]
+    },
+    {
+      "doc": "big",
+      "question": "What is the default retry limit of the Kestrel uploader?",
+      "seconds": 16.6,
+      "answerable": true,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "expected_pages": [
+        [
+          "big.md",
+          111
+        ]
+      ],
+      "answer": "The default retry limit for the Kestrel uploader is 7 attempts with a 90\u2011second back\u2011off (p. 111).",
+      "found": true,
+      "attempts": 1,
+      "citations": [
+        [
+          "big.md",
+          111,
+          "exact"
+        ]
+      ]
+    },
+    {
+      "doc": "big",
+      "question": "Which key label is used to sign release builds, and when does it expire?",
+      "seconds": 16.8,
+      "answerable": true,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "expected_pages": [
+        [
+          "big.md",
+          158
+        ]
+      ],
+      "answer": "The release builds are signed with the key labelled **ORCA\u20112026\u2011B**, and it expires on **30\u202fNovember\u202f2027** (p.\u202f159).",
+      "found": true,
+      "attempts": 1,
+      "citations": [
+        [
+          "big.md",
+          158,
+          "exact"
+        ]
+      ]
+    },
+    {
+      "doc": "big",
+      "question": "What is the on-call rotation schedule for the Falcon team?",
+      "seconds": 30.5,
+      "answerable": false,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "answer": "The document does not contain any information about an on\u2011call rotation schedule for the Falcon team. It only mentions on\u2011call rotations for the Vesper team (every Wednesday at 09:30) and the Halvorsen cluster maintenance window (every second Tuesday 02:00\u201104:00 UTC). No Falcon\u2011specific rotation is ",
+      "found": false,
+      "attempts": 1,
+      "citations": []
+    },
+    {
+      "doc": "big",
+      "question": "Which Linux distribution does the Bluefin machine run?",
+      "seconds": 28.2,
+      "answerable": false,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "answer": "The document does not specify which Linux distribution the Bluefin machine runs. It only mentions that the internal benchmark machine is nicknamed Bluefin and has 96\u202fGB of DDR5 memory, but no operating\u2011system information is provided.",
+      "found": false,
+      "attempts": 1,
+      "citations": []
+    }
+  ]
+}

@@ -1,0 +1,742 @@
+#!/usr/bin/env python3
+"""docchat-ui — a local web interface for docchat: chat with PDFs and documents in the browser.
+
+  docchat-ui                      start on http://127.0.0.1:8765 and open the browser
+  docchat-ui report.pdf docs/     … with these files already open in a new chat
+  docchat-ui --port 9000 --no-browser
+
+Everything runs on this machine: the page talks only to this server, and this server talks only to the
+local llama-server (`llm start`). Chats and uploaded files are kept in ~/.local/share/docchat-ui
+(DOCCHAT_UI_DATA). Same engine as the docchat command: every quote is checked against the document.
+"""
+import argparse, functools, hashlib, html, importlib.machinery, importlib.util, json, os, queue, re, secrets, shutil, subprocess
+import sys, threading, time, unicodedata, urllib.parse, urllib.request, uuid, webbrowser
+from difflib import SequenceMatcher
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+_loader = importlib.machinery.SourceFileLoader("docchat", os.path.join(HERE, "docchat"))
+_spec = importlib.util.spec_from_loader("docchat", _loader)
+dc = importlib.util.module_from_spec(_spec)
+_loader.exec_module(dc)
+
+DATA = os.path.expanduser(os.environ.get("DOCCHAT_UI_DATA", "~/.local/share/docchat-ui"))
+INDEX = os.path.join(HERE, "ui", "index.html")
+MAX_UPLOAD = 500 * 1024 * 1024
+PAGE_IMG_DPI = 110
+
+
+# ── chats on disk ────────────────────────────────────────────────────────────
+class Session:
+    """One chat: its documents, its conversation, and (built on demand) a docchat.Chat."""
+
+    def __init__(self, sid, meta):
+        self.id, self.meta, self.chat = sid, meta, None
+
+    @property
+    def dir(self):
+        return os.path.join(DATA, "chats", self.id)
+
+    def save(self):
+        os.makedirs(self.dir, exist_ok=True)
+        tmp = os.path.join(self.dir, "chat.json.tmp")
+        with open(tmp, "w") as f:
+            json.dump(self.meta, f, indent=1)
+        os.replace(tmp, os.path.join(self.dir, "chat.json"))
+
+    def file(self, name):
+        return next((f for f in self.meta["files"] if f["name"] == name), None)
+
+    def summary(self):
+        m = self.meta
+        return {"id": self.id, "title": m["title"], "updated": m["updated"], "files": len(m["files"]),
+                "turns": len(m["turns"])}
+
+    def build_chat(self):
+        """docchat.Chat over this chat's files, with the conversation restored (for follow-ups)."""
+        if self.chat is None:
+            files = self.meta["files"]
+            self.chat = dc.Chat([f["path"] for f in files], None, [f["name"] for f in files])
+            self.chat.history = [(t["question"], t["result"].get("answer", "")) for t in self.meta["turns"]
+                                 if t.get("kind") == "question" and t.get("result")]
+        return self.chat
+
+
+class Store:
+    def __init__(self):
+        self.lock = threading.RLock()
+        self.sessions = {}
+        os.makedirs(os.path.join(DATA, "chats"), exist_ok=True)
+        for sid in os.listdir(os.path.join(DATA, "chats")):
+            try:
+                with open(os.path.join(DATA, "chats", sid, "chat.json")) as f:
+                    self.sessions[sid] = Session(sid, json.load(f))
+            except (OSError, ValueError):
+                continue  # half-written or foreign folder: ignore
+
+    def new(self, title="New chat"):
+        with self.lock:
+            sid = uuid.uuid4().hex[:12]
+            now = time.time()
+            s = Session(sid, {"title": title, "created": now, "updated": now, "files": [], "turns": []})
+            s.save()
+            self.sessions[sid] = s
+            return s
+
+    def get(self, sid):
+        s = self.sessions.get(sid or "")
+        if not s:
+            raise ApiError(404, "no such chat")
+        return s
+
+    def delete(self, sid):
+        with self.lock:
+            s = self.get(sid)
+            shutil.rmtree(s.dir, ignore_errors=True)
+            del self.sessions[sid]
+
+    def listing(self):
+        return sorted((s.summary() for s in self.sessions.values()), key=lambda x: -x["updated"])
+
+
+# ── jobs: one worker, so the model is never asked two things at once ─────────
+class Job:
+    def __init__(self, kind, sid, fn, label=""):
+        self.id, self.kind, self.sid, self.fn, self.label = uuid.uuid4().hex[:12], kind, sid, fn, label
+        self.events, self.done, self.cond, self.started = [], False, threading.Condition(), None
+        self.handle = dc.Handle()  # warm-ups can be cancelled midway
+
+    def emit(self, **ev):
+        with self.cond:
+            self.events.append(ev)
+            if ev["type"] in ("done", "error"):
+                self.done = True
+            self.cond.notify_all()
+
+
+class Worker:
+    """One thread does all model work, in order. Warm-ups (reading a document in advance) are low priority:
+    any other request cancels queued warm-ups, and a running one too unless it is for the same chat (then the
+    request simply reuses what has been read so far)."""
+
+    def __init__(self):
+        self.q, self.jobs, self.pending, self.lock = queue.Queue(), {}, [], threading.Lock()
+        self.slot = None  # (chat id, model, files) whose documents are in the server's cache
+        threading.Thread(target=self.run, daemon=True).start()
+
+    def submit(self, kind, sid, fn, label=""):
+        job = Job(kind, sid, fn, label)
+        with self.lock:
+            if kind == "warm":
+                same = next((j for j in self.pending if j.kind == "warm" and j.sid == sid and not j.handle.cancelled), None)
+                if same:
+                    return same
+            else:
+                for j in self.pending:
+                    if j.kind == "warm" and (not j.started or j.sid != sid):
+                        j.handle.cancel()
+            self.jobs[job.id] = job
+            ahead = [j for j in self.pending if not j.handle.cancelled]
+            self.pending.append(job)
+        if ahead and kind != "warm":
+            running = ahead[0]
+            job.emit(type="progress", msg="finishing reading the document…" if running.kind == "warm" and running.sid == sid
+                     else f"waiting for {len(ahead)} earlier request(s)…")
+        self.q.put(job)
+        return job
+
+    def warming(self, sid):
+        return any(j.kind == "warm" and j.sid == sid and not j.handle.cancelled for j in self.pending)
+
+    def run(self):
+        while True:
+            job = self.q.get()
+            if job.handle.cancelled:
+                with self.lock:
+                    self.pending.remove(job)
+                job.emit(type="done", result={"skipped": True})
+                continue
+            job.started = time.time()
+            dc.PROGRESS = lambda msg: job.emit(type="progress", msg=msg)
+            try:
+                job.emit(type="done", result=job.fn(job))
+            except ApiError as e:
+                job.emit(type="error", error=e.msg)
+            except SystemExit as e:  # docchat reports problems with sys.exit("docchat: …")
+                job.emit(type="error", error=str(e).removeprefix("docchat: "))
+            except Exception as e:  # never kill the worker
+                job.emit(type="error", error=f"{type(e).__name__}: {e}")
+            finally:
+                dc.PROGRESS = None
+                with self.lock:
+                    self.pending.remove(job)
+                # keep finished jobs for a while so a reconnecting page can still read them
+                for jid in [j for j, x in self.jobs.items() if x.done and x.started and time.time() - x.started > 3600]:
+                    self.jobs.pop(jid, None)
+
+    def busy(self, sid):
+        return [{"id": j.id, "kind": j.kind, "label": j.label} for j in self.pending
+                if j.sid == sid and j.kind != "warm"]
+
+
+class ApiError(Exception):
+    def __init__(self, code, msg):
+        super().__init__(msg)
+        self.code, self.msg = code, msg
+
+
+# ── helpers ──────────────────────────────────────────────────────────────────
+def safe_name(name):
+    name = os.path.basename(unicodedata.normalize("NFC", name or "").replace("\\", "/"))
+    name = re.sub(r"[\x00-\x1f/]", "", name).strip().lstrip(".")
+    return name[:180]
+
+
+def unique_name(name, taken):
+    if name not in taken:
+        return name
+    stem, ext = os.path.splitext(name)
+    n = 2
+    while f"{stem} ({n}){ext}" in taken:
+        n += 1
+    return f"{stem} ({n}){ext}"
+
+
+def highlight_spans(text, quote):
+    """Character ranges of `quote` in `text` for highlighting: exact word sequences (per '...' part), else the
+    longest runs of ≥ 3 matching words (for quotes the checker accepted as 'close')."""
+    toks = [(m.start(), m.end(), m.group().lower()) for m in re.finditer(r"\w+", text)]
+    spans = [[toks[a][0], toks[b - 1][1]] for a, b in _match_runs([t[2] for t in toks], quote)]
+    spans.sort()
+    merged = []
+    for s in spans:
+        if merged and s[0] <= merged[-1][1] + 1:
+            merged[-1][1] = max(merged[-1][1], s[1])
+        else:
+            merged.append(s)
+    return merged
+
+
+def _match_runs(words, quote):
+    """Index runs [start, end) of `quote`'s words in `words` (lower-case tokens): exact sequence per '...' part,
+    else the matching blocks of ≥ 3 words."""
+    runs, pos = [], 0
+    for part in re.split(r"\.\.\.|…", unicodedata.normalize("NFKC", quote or "")):
+        qw = [w.lower() for w in re.findall(r"\w+", part)]
+        if not qw:
+            continue
+        hit = next((i for i in range(pos, len(words) - len(qw) + 1) if words[i:i + len(qw)] == qw), None)
+        if hit is not None:
+            runs.append((hit, hit + len(qw)))
+            pos = hit + len(qw)
+        else:
+            sm = SequenceMatcher(None, words, qw, autojunk=False)
+            runs += [(a, a + size) for a, _, size in sm.get_matching_blocks() if size >= 3]
+    return runs
+
+
+@functools.lru_cache(maxsize=64)
+def _page_words(path, mtime, page):
+    """Word boxes of one PDF page from `pdftotext -bbox`: (page width, height, [(token, x0, y0, x1, y1)])."""
+    r = subprocess.run(["pdftotext", "-bbox", "-f", str(page), "-l", str(page), path, "-"], capture_output=True)
+    out = r.stdout.decode("utf-8", errors="replace")
+    m = re.search(r'<page width="([\d.]+)" height="([\d.]+)"', out)
+    if not m:
+        return 0, 0, []
+    words = []
+    for x0, y0, x1, y1, w in re.findall(r'<word xMin="([\d.]+)" yMin="([\d.]+)" xMax="([\d.]+)" yMax="([\d.]+)">(.*?)</word>', out):
+        for tok in re.findall(r"\w+", unicodedata.normalize("NFKC", html.unescape(w))):
+            words.append((tok.lower(), float(x0), float(y0), float(x1), float(y1)))
+    return float(m.group(1)), float(m.group(2)), words
+
+
+def quote_boxes(path, page, quotes):
+    """Boxes (in % of the page) around the quoted words, one per line of text, for the page-image view."""
+    W, H, words = _page_words(path, os.stat(path).st_mtime_ns, page)
+    if not words:
+        return []
+    toks, boxes = [w[0] for w in words], []
+    for q in quotes:
+        for a, b in _match_runs(toks, q):
+            line = None
+            for _, x0, y0, x1, y1 in words[a:b]:
+                if line and abs(y0 - line[1]) < 2:  # same line: extend
+                    line = [line[0], min(line[1], y0), max(line[2], x1), max(line[3], y1)]
+                else:
+                    if line:
+                        boxes.append(line)
+                    line = [x0, y0, x1, y1]
+            if line:
+                boxes.append(line)
+    return [[round(100 * x0 / W, 2), round(100 * y0 / H, 2), round(100 * (x1 - x0) / W, 2), round(100 * (y1 - y0) / H, 2)]
+            for x0, y0, x1, y1 in boxes]
+
+
+def server_models():
+    try:
+        data = json.load(urllib.request.urlopen(dc.URL + "/models", timeout=3))["data"]
+    except (OSError, ValueError, KeyError):
+        return {"server": False, "models": [], "loaded": None}
+    models = [{"id": m["id"], "status": m.get("status", {}).get("value", "loaded")} for m in data]
+    loaded = next((m["id"] for m in models if m["status"] == "loaded"), None)
+    return {"server": True, "models": models, "loaded": loaded}
+
+
+def page_image(path, page):
+    st = os.stat(path)
+    key = hashlib.sha1(f"{os.path.abspath(path)}|{st.st_size}|{st.st_mtime_ns}|{page}|{PAGE_IMG_DPI}".encode()).hexdigest()
+    out = os.path.join(dc.CACHE, "pages", key)
+    if not os.path.exists(out + ".png"):
+        os.makedirs(os.path.dirname(out), exist_ok=True)
+        r = subprocess.run(["pdftoppm", "-png", "-r", str(PAGE_IMG_DPI), "-f", str(page), "-l", str(page),
+                            "-singlefile", path, out], capture_output=True)
+        if r.returncode != 0 or not os.path.exists(out + ".png"):
+            raise ApiError(500, "could not render the page")
+    return out + ".png"
+
+
+# ── the API ──────────────────────────────────────────────────────────────────
+class App:
+    def __init__(self):
+        self.store, self.worker, self.token = Store(), Worker(), secrets.token_hex(16)
+
+    def state(self, s, model=None):
+        m = s.meta
+        total = sum(f["chars"] for f in m["files"])
+        big = total > dc.DOC_BUDGET
+        return {"id": s.id, "title": m["title"], "files": m["files"], "turns": m["turns"],
+                "total_chars": total, "big": big, "busy": self.worker.busy(s.id),
+                "warming": self.worker.warming(s.id),
+                "ready": bool(model and m["files"] and not big and self.worker.slot == self.slot_key(s, model))}
+
+    @staticmethod
+    def slot_key(s, model):
+        return s.id, model, tuple(f["path"] for f in s.meta["files"])
+
+    def warm(self, s, model):
+        """Read this chat's documents into the model's cache now, so the first question takes seconds."""
+        def run(job):
+            if not s.meta["files"] or not server_models()["server"]:
+                return {"skipped": True}
+            key = self.slot_key(s, model)
+            if self.worker.slot == key:
+                return {"skipped": True, "ready": True}
+            with self.store.lock:
+                chat = s.build_chat()
+            chat.model = model
+            job.emit(type="progress", msg=f"reading {len(chat.pages)} pages in advance…")
+            try:
+                secs = chat.warm(job.handle)
+            except dc.Cancelled:
+                return {"skipped": True, "cancelled": True}
+            if secs is None:
+                return {"skipped": True}
+            self.worker.slot = key
+            return {"ready": True, "seconds": round(secs, 1)}
+        return self.worker.submit("warm", s.id, run)
+
+    def touch(self, s, title_from=None):
+        s.meta["updated"] = time.time()
+        if title_from and s.meta["title"] in ("New chat", ""):
+            s.meta["title"] = title_from[:70]
+        s.save()
+
+    # jobs
+    def add_files(self, s, paths, names, owned):
+        """Validate and add files (each loaded once: extraction, OCR). Bad files are reported, not added."""
+        def run(job):
+            added, failed = [], []
+            expanded = []
+            for p, n, own in zip(paths, names, owned):
+                if os.path.isdir(p):
+                    try:
+                        sub = dc.expand_inputs([p])
+                    except SystemExit as e:
+                        failed.append({"name": n, "error": str(e).removeprefix("docchat: ")})
+                        continue
+                    expanded += [(f, os.path.relpath(f, os.path.dirname(os.path.abspath(p).rstrip("/"))), False)
+                                 for f in sub]
+                else:
+                    expanded.append((p, n, own))
+            for k, (p, n, own) in enumerate(expanded, 1):
+                job.emit(type="progress", msg=f"reading {os.path.basename(n)} ({k}/{len(expanded)})…")
+                try:
+                    pages = dc.load_document(p)
+                except SystemExit as e:
+                    failed.append({"name": n, "error": str(e).removeprefix("docchat: ")})
+                    if own:
+                        os.remove(p)
+                    continue
+                with self.store.lock:
+                    taken = {f["name"] for f in s.meta["files"]}
+                    if any(os.path.realpath(f["path"]) == os.path.realpath(p) for f in s.meta["files"]):
+                        continue  # already open
+                    entry = {"name": unique_name(n, taken), "path": os.path.abspath(p), "pages": len(pages),
+                             "chars": sum(map(len, pages)), "kind": os.path.splitext(p)[1].lower().lstrip("."),
+                             "uploaded": own}
+                    s.meta["files"].append(entry)
+                    added.append(entry["name"])
+            with self.store.lock:
+                s.chat = None  # rebuilt with the new files on the next question
+                self.touch(s, title_from=added[0] if added else None)
+            return {"added": added, "failed": failed, "state": self.state(s)}
+        return self.worker.submit("add", s.id, run, ", ".join(names))
+
+    def ask(self, s, question, model, summary=False):
+        def run(job):
+            if not s.meta["files"]:
+                raise ApiError(400, "add a document first")
+            t0 = time.time()
+            with self.store.lock:
+                chat = s.build_chat()
+            if not server_models()["server"]:
+                raise ApiError(503, f"the local LLM server is not running at {dc.URL}: start it with `llm start`")
+            chat.model = model or dc.pick_model(None)
+            job.emit(type="progress", msg=f"asking {chat.model}…")
+            chat.on_text = lambda text: text and job.emit(type="partial", text=text)
+            self.worker.slot = None  # the cache now holds this request, whatever it was before
+            try:
+                res = chat.summarize() if summary else chat.ask(question)
+            finally:
+                chat.on_text = None
+            if not res.get("partial") and not res.get("parts"):
+                self.worker.slot = self.slot_key(s, chat.model)  # the whole document is cached: follow-ups are fast
+            res.pop("pages_read_idx", None)
+            turn = {"id": uuid.uuid4().hex[:10], "kind": "summary" if summary else "question",
+                    "question": "Summarise the documents" if summary else question, "result": res,
+                    "model": chat.model, "seconds": round(time.time() - t0, 1), "at": time.time()}
+            with self.store.lock:
+                s.meta["turns"].append(turn)
+                self.touch(s, title_from=None if summary else question)
+            return {"turn": turn}
+        return self.worker.submit("summary" if summary else "ask", s.id, run,
+                                  "Summarise the documents" if summary else question)
+
+    def page(self, s, name, page, quotes):
+        f = s.file(name)
+        if not f:
+            raise ApiError(404, f"no document named {name!r} in this chat")
+        try:
+            pages = dc.load_document(f["path"])
+        except SystemExit as e:
+            raise ApiError(410, str(e).removeprefix("docchat: "))
+        if not 1 <= page <= len(pages):
+            raise ApiError(404, f"no such page: {name} has {len(pages)} page(s)")
+        text = pages[page - 1]
+        spans = []
+        for q in quotes:
+            spans += highlight_spans(text, q)
+        spans.sort()
+        image = f["kind"] == "pdf" and bool(shutil.which("pdftoppm"))
+        return {"file": name, "page": page, "pages": len(pages), "text": text, "spans": spans, "image": image,
+                "boxes": quote_boxes(f["path"], page, quotes) if image and quotes else []}
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "docchat-ui"
+    app: App = None
+
+    def log_message(self, fmt, *args):  # quiet: only server errors (4xx are shown in the page)
+        if len(args) > 1 and str(args[1]).startswith("5"):
+            sys.stderr.write("docchat-ui: %s\n" % (fmt % args))
+
+    # plumbing
+    def send_json(self, obj, code=200):
+        body = json.dumps(obj).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def body_json(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        if n > 1_000_000:
+            raise ApiError(413, "request too large")
+        try:
+            return json.loads(self.rfile.read(n) or b"{}")
+        except ValueError:
+            raise ApiError(400, "invalid JSON")
+
+    def check_origin(self, params):
+        """Only this machine's pages may use the API: right Host (no DNS rebinding) and the per-run token."""
+        host = (self.headers.get("Host") or "").split(":")[0]
+        if host not in ("127.0.0.1", "localhost", "[::1]"):
+            raise ApiError(403, "forbidden host")
+        token = self.headers.get("X-Docchat-Token") or params.get("token", [""])[0]
+        if not secrets.compare_digest(token, self.app.token):
+            raise ApiError(403, "missing or wrong token (reload the page)")
+
+    def route(self, method):
+        url = urllib.parse.urlparse(self.path)
+        params = urllib.parse.parse_qs(url.query)
+        p1 = lambda k, d=None: params.get(k, [d])[0]  # noqa: E731
+        try:
+            if method == "GET" and url.path in ("/", "/index.html"):
+                host = (self.headers.get("Host") or "").split(":")[0]
+                if host not in ("127.0.0.1", "localhost", "[::1]"):
+                    raise ApiError(403, "forbidden host")
+                with open(INDEX, encoding="utf-8") as f:
+                    body = f.read().replace("__DOCCHAT_TOKEN__", self.app.token).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; "
+                                 "style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'")
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if not url.path.startswith("/api/"):
+                raise ApiError(404, "not found")
+            self.check_origin(params)
+            app, store = self.app, self.app.store
+            path = url.path[5:]
+            if method == "GET":
+                if path == "status":
+                    st = server_models()
+                    return self.send_json({**st, "default": st["loaded"] or "coder",
+                                           "ocr": bool(shutil.which("tesseract")), "chats": store.listing()})
+                if path == "chats":
+                    return self.send_json(store.listing())
+                if path == "chat":
+                    return self.send_json(app.state(store.get(p1("id")), p1("model")))
+                if path == "page":
+                    s = store.get(p1("chat"))
+                    try:
+                        page = int(p1("page", "0"))
+                    except ValueError:
+                        raise ApiError(400, "page must be a number")
+                    return self.send_json(app.page(s, p1("file", ""), page, params.get("quote", [])))
+                if path == "page.png":
+                    s = store.get(p1("chat"))
+                    f = s.file(p1("file", ""))
+                    if not f or f["kind"] != "pdf":
+                        raise ApiError(404, "page images exist only for PDFs")
+                    try:
+                        page = int(p1("page", "0"))
+                    except ValueError:
+                        raise ApiError(400, "page must be a number")
+                    if not 1 <= page <= f["pages"]:
+                        raise ApiError(404, "no such page")
+                    with open(page_image(f["path"], page), "rb") as fh:
+                        data = fh.read()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "image/png")
+                    self.send_header("Content-Length", str(len(data)))
+                    self.send_header("Cache-Control", "private, max-age=3600")
+                    self.end_headers()
+                    self.wfile.write(data)
+                    return
+                if path == "events":
+                    return self.stream(p1("job", ""), int(p1("from", "0") or 0))
+                raise ApiError(404, "not found")
+            if method == "POST":
+                if path == "upload":
+                    return self.upload(store.get(p1("chat")), p1("name", ""))
+                body = self.body_json()
+                if path == "chats":
+                    s = store.new()
+                    return self.send_json(app.state(s))
+                s = store.get(body.get("chat"))
+                if path == "rename":
+                    title = str(body.get("title", "")).strip()[:120]
+                    if not title:
+                        raise ApiError(400, "the title is empty")
+                    with store.lock:
+                        s.meta["title"] = title
+                        app.touch(s)
+                    return self.send_json(app.state(s))
+                if path == "delete":
+                    store.delete(s.id)
+                    return self.send_json({"ok": True})
+                if path == "open":
+                    raw = os.path.expanduser(str(body.get("path", "")).strip())
+                    if not raw:
+                        raise ApiError(400, "enter a file or folder path")
+                    if not os.path.exists(raw):
+                        raise ApiError(404, f"not found: {raw}")
+                    if os.path.isfile(raw) and os.path.splitext(raw)[1].lower() not in dc.FORMATS:
+                        raise ApiError(415, f"unsupported format (use {', '.join(sorted(dc.FORMATS))})")
+                    name = os.path.basename(raw.rstrip("/")) or raw
+                    job = app.add_files(s, [raw], [name], [False])
+                    return self.send_json({"job": job.id})
+                if path == "remove":
+                    with store.lock:
+                        f = s.file(body.get("file"))
+                        if not f:
+                            raise ApiError(404, "no such document")
+                        s.meta["files"].remove(f)
+                        if f.get("uploaded") and f["path"].startswith(s.dir):
+                            try:
+                                os.remove(f["path"])
+                            except OSError:
+                                pass
+                        s.chat = None
+                        app.touch(s)
+                    return self.send_json(app.state(s))
+                if path == "ask":
+                    q = str(body.get("question", "")).strip()
+                    if not q:
+                        raise ApiError(400, "the question is empty")
+                    if len(q) > 4000:
+                        raise ApiError(400, "the question is too long (4,000 characters max)")
+                    return self.send_json({"job": app.ask(s, q, body.get("model")).id})
+                if path == "warm":
+                    model = str(body.get("model") or "") or server_models()["loaded"] or "coder"
+                    return self.send_json({"job": app.warm(s, model).id})
+                if path == "summary":
+                    return self.send_json({"job": app.ask(s, None, body.get("model"), summary=True).id})
+                if path == "clear":
+                    with store.lock:
+                        s.meta["turns"] = []
+                        s.chat = None
+                        app.touch(s)
+                    return self.send_json(app.state(s))
+                raise ApiError(404, "not found")
+            raise ApiError(405, "method not allowed")
+        except ApiError as e:
+            self.send_json({"error": e.msg}, e.code)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def upload(self, s, name):
+        name = safe_name(urllib.parse.unquote(name))
+        if not name:
+            raise ApiError(400, "missing file name")
+        if os.path.splitext(name)[1].lower() not in dc.FORMATS:
+            raise ApiError(415, f"{name}: unsupported format (use {', '.join(sorted(dc.FORMATS))})")
+        n = int(self.headers.get("Content-Length") or 0)
+        if n <= 0:
+            raise ApiError(400, f"{name} is empty")
+        if n > MAX_UPLOAD:
+            raise ApiError(413, f"{name} is larger than {MAX_UPLOAD // 2 ** 20} MB")
+        folder = os.path.join(s.dir, "files")
+        os.makedirs(folder, exist_ok=True)
+        dest = os.path.join(folder, unique_name(name, set(os.listdir(folder))))
+        left = n
+        with open(dest, "wb") as f:
+            while left:
+                chunk = self.rfile.read(min(left, 1 << 20))
+                if not chunk:
+                    break
+                f.write(chunk)
+                left -= len(chunk)
+        if left:
+            os.remove(dest)
+            raise ApiError(400, "upload interrupted")
+        job = self.app.add_files(s, [dest], [name], [True])
+        self.send_json({"job": job.id})
+
+    def stream(self, jid, start):
+        """Server-sent events: progress lines, then one done/error event."""
+        job = self.app.worker.jobs.get(jid)
+        if not job:
+            raise ApiError(404, "no such job (finished long ago, or the server restarted)")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        i = start
+        while True:
+            with job.cond:
+                while i >= len(job.events) and not job.done:
+                    if not job.cond.wait(timeout=15):
+                        break
+                new, done = job.events[i:], job.done and i + len(job.events[i:]) >= len(job.events)
+            try:
+                if not new and not done:
+                    self.wfile.write(b": keep-alive\n\n")  # also notices a closed tab
+                for ev in new:
+                    self.wfile.write(f"id: {i + 1}\ndata: {json.dumps(ev)}\n\n".encode())
+                    i += 1
+                self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError):
+                return
+            if done:
+                return
+
+    def do_GET(self):
+        self.route("GET")
+
+    def do_POST(self):
+        self.route("POST")
+
+
+def make_server(port, host="127.0.0.1"):
+    Handler.app = App()
+    for p in [port] + list(range(port + 1, port + 20)) if port else [0]:
+        try:
+            srv = ThreadingHTTPServer((host, p), Handler)
+            srv.daemon_threads = True
+            return srv
+        except OSError:
+            continue
+    sys.exit(f"docchat-ui: no free port near {port}")
+
+
+def running_instance(port):
+    """(url, token) of a docchat-ui already serving on this port, else None."""
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=2) as r:
+            if not (r.headers.get("Server") or "").startswith("docchat-ui"):
+                return None
+            m = re.search(rb'name="docchat-token" content="([0-9a-f]+)"', r.read())
+            return (f"http://127.0.0.1:{port}/", m.group(1).decode()) if m else None
+    except OSError:
+        return None
+
+
+def hand_over(url, token, files):
+    """Open these files in a new chat of the running instance (through its API) and return the chat URL."""
+    def call(path, body):
+        req = urllib.request.Request(url + "api/" + path, json.dumps(body).encode(),
+                                     {"Content-Type": "application/json", "X-Docchat-Token": token})
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return json.load(r)
+    chat = call("chats", {})["id"]
+    for f in files:
+        call("open", {"chat": chat, "path": os.path.abspath(f)})
+    return url + f"#chat={chat}"
+
+
+def main():
+    ap = argparse.ArgumentParser(prog="docchat-ui", description=__doc__.split("\n\n")[0],
+                                 formatter_class=argparse.RawDescriptionHelpFormatter,
+                                 epilog=__doc__.split("\n\n", 1)[1])
+    ap.add_argument("files", nargs="*", help="files or folders to open in a new chat")
+    ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--no-browser", action="store_true", help="don't open the browser")
+    a = ap.parse_args()
+    for f in a.files:
+        if not os.path.exists(f):
+            sys.exit(f"docchat-ui: not found: {f}")
+    other = running_instance(a.port)
+    if other:  # one server per data folder: reuse it instead of starting a second one
+        url = hand_over(*other, a.files) if a.files else other[0]
+        print(f"docchat-ui is already running: {url}")
+        if not a.no_browser:
+            webbrowser.open(url)
+        return
+    srv = make_server(a.port)
+    url = f"http://127.0.0.1:{srv.server_address[1]}/"
+    if a.files:
+        s = Handler.app.store.new()
+        Handler.app.add_files(s, [os.path.abspath(f) for f in a.files],
+                              [os.path.basename(os.path.abspath(f)) for f in a.files], [False] * len(a.files))
+        url += f"#chat={s.id}"
+    st = server_models()
+    print(f"docchat-ui running at {url}\n  chats: {DATA}\n  LLM server: "
+          + (f"{dc.URL} ({st['loaded'] or 'no model loaded'})" if st["server"] else
+             f"NOT running at {dc.URL}: start it with `llm start`") + "\n  Ctrl+C to stop", flush=True)
+    if not a.no_browser:
+        threading.Timer(0.5, lambda: webbrowser.open(url)).start()
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        print("\nstopped")
+
+
+if __name__ == "__main__":
+    main()

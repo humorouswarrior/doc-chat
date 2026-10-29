@@ -1,0 +1,1151 @@
+{
+  "model": "chat-hard",
+  "summary": {
+    "set": "hard",
+    "questions": 42,
+    "answerable_correct": 33,
+    "answerable": 37,
+    "unanswerable_correct": 3,
+    "unanswerable": 5,
+    "hallucinated": 2,
+    "quotes_all_verified": 42,
+    "right_page_cited": 36,
+    "avg_seconds": 14.7,
+    "by_doc": {
+      "handbook": "4/7",
+      "big": "3/6",
+      "gs": "9/9",
+      "speex": "3/3",
+      "wavpack": "2/2",
+      "glm": "1/1",
+      "scan": "3/3",
+      "multi": "4/4",
+      "chat:handbook": "3/3",
+      "chat:big": "2/2",
+      "chat:gs": "2/2"
+    }
+  },
+  "results": [
+    {
+      "doc": "handbook",
+      "question": "Why does the handbook give employees 40 days of annual leave?",
+      "seconds": 5.2,
+      "answerable": true,
+      "correct": false,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "expected_pages": [
+        [
+          "handbook.pdf",
+          3
+        ]
+      ],
+      "answer": "The document does not state that employees receive 40 days of annual leave; it states that every employee receives 27 days of paid annual leave per calendar year, with additional days granted for years of service up to a maximum of 32 days per year.",
+      "found": false,
+      "attempts": 1,
+      "citations": [
+        [
+          "handbook.pdf",
+          3,
+          "exact"
+        ]
+      ]
+    },
+    {
+      "doc": "handbook",
+      "question": "Since contractors wear green badges, what colour do visitors wear?",
+      "seconds": 2.4,
+      "answerable": true,
+      "correct": false,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "expected_pages": [
+        [
+          "handbook.pdf",
+          6
+        ]
+      ],
+      "answer": "The document states that contractors wear orange badges, not green. Visitors wear green badges.",
+      "found": false,
+      "attempts": 1,
+      "citations": [
+        [
+          "handbook.pdf",
+          6,
+          "exact"
+        ]
+      ]
+    },
+    {
+      "doc": "handbook",
+      "question": "If I lose my badge while travelling for work, which extension do I call and what daily allowance do I get on the trip?",
+      "seconds": 4.1,
+      "answerable": true,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "expected_pages": [
+        [
+          "handbook.pdf",
+          6
+        ]
+      ],
+      "answer": "You must call internal extension 4417 to report a lost badge. For business travel, the daily allowance (per diem) is NOK 820.",
+      "found": true,
+      "attempts": 1,
+      "citations": [
+        [
+          "handbook.pdf",
+          6,
+          "exact"
+        ],
+        [
+          "handbook.pdf",
+          5,
+          "exact"
+        ]
+      ]
+    },
+    {
+      "doc": "handbook",
+      "question": "How long do I have to submit an expense claim, and what happens if I am late?",
+      "seconds": 2.8,
+      "answerable": true,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "expected_pages": [
+        [
+          "handbook.pdf",
+          5
+        ]
+      ],
+      "answer": "Expense claims must be submitted within 45 days of the trip; if they are submitted later, they are not reimbursed.",
+      "found": true,
+      "attempts": 1,
+      "citations": [
+        [
+          "handbook.pdf",
+          5,
+          "exact"
+        ]
+      ]
+    },
+    {
+      "doc": "handbook",
+      "question": "An employee with 6 completed years of service carried over the maximum number of unused days from last year. How many days of leave can they take this year in total?",
+      "seconds": 6.2,
+      "answerable": true,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "expected_pages": [
+        [
+          "handbook.pdf",
+          3
+        ]
+      ],
+      "answer": "The employee can take a total of 29 days of leave. This is calculated as follows: 27 base days + 2 extra days (one for every 3 completed years of service: 6 years / 3 = 2) + 6 carried-over days (the maximum allowed) = 35 days. However, the handbook states the maximum leave is 32 days per year. Since",
+      "found": true,
+      "attempts": 1,
+      "citations": [
+        [
+          "handbook.pdf",
+          3,
+          "exact"
+        ],
+        [
+          "handbook.pdf",
+          3,
+          "exact"
+        ]
+      ]
+    },
+    {
+      "doc": "handbook",
+      "question": "Can a team lead approve a team becoming remote-first?",
+      "seconds": 3.0,
+      "answerable": true,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "expected_pages": [
+        [
+          "handbook.pdf",
+          4
+        ]
+      ],
+      "answer": "No, a team that wants to become remote-first must be approved by the Director of Operations, Ingrid Solheim. (p. 4)",
+      "found": true,
+      "attempts": 1,
+      "citations": [
+        [
+          "handbook.pdf",
+          4,
+          "exact"
+        ]
+      ]
+    },
+    {
+      "doc": "handbook",
+      "question": "What is the maximum value of a gift an employee may give to a business partner?",
+      "seconds": 3.0,
+      "answerable": false,
+      "correct": false,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": true,
+      "answer": "The document does not specify a limit for gifts given *to* business partners; it only states that employees may *accept* gifts worth up to NOK 500 from business partners.",
+      "found": true,
+      "attempts": 1,
+      "citations": [
+        [
+          "handbook.pdf",
+          9,
+          "exact"
+        ]
+      ]
+    },
+    {
+      "doc": "big",
+      "question": "How much RAM is in the Bluefin box?",
+      "seconds": 18.0,
+      "answerable": true,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "expected_pages": [
+        [
+          "big.md",
+          69
+        ]
+      ],
+      "answer": "The internal benchmark machine nicknamed Bluefin has 96 GB of DDR5 memory.",
+      "found": true,
+      "attempts": 1,
+      "citations": [
+        [
+          "big.md",
+          69,
+          "exact"
+        ]
+      ]
+    },
+    {
+      "doc": "big",
+      "question": "How often does the Halvorsen cluster go down for upkeep?",
+      "seconds": 18.8,
+      "answerable": true,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "expected_pages": [
+        [
+          "big.md",
+          19
+        ]
+      ],
+      "answer": "The maintenance window for the Halvorsen cluster is every second Tuesday from 02:00 to 04:00 UTC.",
+      "found": true,
+      "attempts": 1,
+      "citations": [
+        [
+          "big.md",
+          19,
+          "exact"
+        ]
+      ]
+    },
+    {
+      "doc": "big",
+      "question": "How many times will the Kestrel tool try again before giving up?",
+      "seconds": 18.0,
+      "answerable": true,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "expected_pages": [
+        [
+          "big.md",
+          111
+        ]
+      ],
+      "answer": "The Kestrel uploader has a default retry limit of 7 attempts.",
+      "found": true,
+      "attempts": 1,
+      "citations": [
+        [
+          "big.md",
+          111,
+          "exact"
+        ]
+      ]
+    },
+    {
+      "doc": "big",
+      "question": "Which certificate are published builds signed with, and until when is it valid?",
+      "seconds": 19.9,
+      "answerable": true,
+      "correct": false,
+      "quotes_ok": true,
+      "page_ok": false,
+      "hallucinated": false,
+      "expected_pages": [
+        [
+          "big.md",
+          158
+        ]
+      ],
+      "answer": "Published builds are signed with the certificate `ggml-htp-v1.cer` (issued to `GGML.HTP.v1`). The document does not state an expiration date for this certificate.",
+      "found": true,
+      "attempts": 1,
+      "citations": [
+        [
+          "big.md",
+          100,
+          "exact"
+        ],
+        [
+          "big.md",
+          101,
+          "exact"
+        ]
+      ]
+    },
+    {
+      "doc": "big",
+      "question": "When does the Vesper group hand over pager duty?",
+      "seconds": 36.3,
+      "answerable": true,
+      "correct": false,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "expected_pages": [
+        [
+          "big.md",
+          211
+        ]
+      ],
+      "answer": "The document does not cover when the Vesper group hands over pager duty; it only mentions that the on-call rotation for the Vesper team changes every Wednesday at 09:30.",
+      "found": false,
+      "attempts": 1,
+      "citations": [
+        [
+          "big.md",
+          211,
+          "exact"
+        ]
+      ]
+    },
+    {
+      "doc": "big",
+      "question": "How much RAM does the Kestrel machine have?",
+      "seconds": 18.3,
+      "answerable": false,
+      "correct": false,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": true,
+      "answer": "The internal benchmark machine, nicknamed Bluefin (not Kestrel), has 96 GB of DDR5 memory.",
+      "found": true,
+      "attempts": 1,
+      "citations": [
+        [
+          "big.md",
+          69,
+          "exact"
+        ]
+      ]
+    },
+    {
+      "doc": "gs",
+      "question": "What is the default internal resolution of the pdfwrite device?",
+      "seconds": 14.9,
+      "answerable": true,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "expected_pages": [
+        [
+          "Ghostscript.pdf",
+          287
+        ],
+        [
+          "Ghostscript.pdf",
+          307
+        ]
+      ],
+      "answer": "The default internal resolution for the pdfwrite device is 720dpi.",
+      "found": true,
+      "attempts": 1,
+      "citations": [
+        [
+          "Ghostscript.pdf",
+          287,
+          "exact"
+        ]
+      ]
+    },
+    {
+      "doc": "gs",
+      "question": "Which TIFF output device produces G4 fax encoding?",
+      "seconds": 15.8,
+      "answerable": true,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "expected_pages": [
+        [
+          "Ghostscript.pdf",
+          265
+        ]
+      ],
+      "answer": "The `tiffg4` device produces G4 fax encoding.",
+      "found": true,
+      "attempts": 1,
+      "citations": [
+        [
+          "Ghostscript.pdf",
+          265,
+          "exact"
+        ]
+      ]
+    },
+    {
+      "doc": "gs",
+      "question": "Which PDFSETTINGS preset gives medium-resolution output similar to Acrobat's eBook setting?",
+      "seconds": 15.5,
+      "answerable": true,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "expected_pages": [
+        [
+          "Ghostscript.pdf",
+          295
+        ]
+      ],
+      "answer": "The /ebook preset selects medium-resolution output similar to the Acrobat Distiller (up to version X) \u201ceBook\u201d setting.",
+      "found": true,
+      "attempts": 1,
+      "citations": [
+        [
+          "Ghostscript.pdf",
+          295,
+          "exact"
+        ]
+      ]
+    },
+    {
+      "doc": "gs",
+      "question": "When was Ghostscript 9.50 released?",
+      "seconds": 16.5,
+      "answerable": true,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "expected_pages": [
+        [
+          "Ghostscript.pdf",
+          13
+        ]
+      ],
+      "answer": "Ghostscript version 9.50 was released on 2019-10-15.",
+      "found": true,
+      "attempts": 1,
+      "citations": [
+        [
+          "Ghostscript.pdf",
+          13,
+          "exact"
+        ]
+      ]
+    },
+    {
+      "doc": "gs",
+      "question": "How do I stop Ghostscript from printing its banner messages when it starts?",
+      "seconds": 15.6,
+      "answerable": true,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "expected_pages": [
+        [
+          "Ghostscript.pdf",
+          74
+        ]
+      ],
+      "answer": "To suppress normal startup messages, use the -q switch. This also performs the equivalent of -dQUIET.",
+      "found": true,
+      "attempts": 1,
+      "citations": [
+        [
+          "Ghostscript.pdf",
+          74,
+          "exact"
+        ]
+      ]
+    },
+    {
+      "doc": "gs",
+      "question": "Which device should I use to pull the plain text out of a PDF?",
+      "seconds": 15.2,
+      "answerable": true,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "expected_pages": [
+        [
+          "Ghostscript.pdf",
+          271
+        ],
+        [
+          "Ghostscript.pdf",
+          286
+        ]
+      ],
+      "answer": "You should use the txtwrite device, which outputs the text contained in the original document as Unicode.",
+      "found": true,
+      "attempts": 1,
+      "citations": [
+        [
+          "Ghostscript.pdf",
+          271,
+          "exact"
+        ]
+      ]
+    },
+    {
+      "doc": "gs",
+      "question": "Is /prepress the highest-quality PDFSETTINGS preset?",
+      "seconds": 17.3,
+      "answerable": true,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "expected_pages": [
+        [
+          "Ghostscript.pdf",
+          295
+        ]
+      ],
+      "answer": "No, the /prepress setting does not indicate the highest quality conversion. The 'best' quality is obtained by not setting the parameter at all (or by using /default).",
+      "found": true,
+      "attempts": 1,
+      "citations": [
+        [
+          "Ghostscript.pdf",
+          295,
+          "exact"
+        ]
+      ]
+    },
+    {
+      "doc": "gs",
+      "question": "What does a commercial Ghostscript licence cost?",
+      "seconds": 32.6,
+      "answerable": false,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "answer": "The document does not state the specific cost of a commercial Ghostscript license; it only states that licenses are crafted based on an individual's use case and directs users to contact the sales team to discuss one.",
+      "found": false,
+      "attempts": 1,
+      "citations": [
+        [
+          "Ghostscript.pdf",
+          172,
+          "exact"
+        ],
+        [
+          "Ghostscript.pdf",
+          419,
+          "exact"
+        ]
+      ]
+    },
+    {
+      "doc": "gs",
+      "question": "Which Ghostscript version added AVIF image support?",
+      "seconds": 29.4,
+      "answerable": false,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "answer": "The document does not cover which Ghostscript version added AVIF image support. It mentions various image formats like JPEG, BMP, PCX, PSD, and XCF, but does not mention AVIF.",
+      "found": false,
+      "attempts": 1,
+      "citations": []
+    },
+    {
+      "doc": "speex",
+      "question": "Which in-band message code asks the encoder to switch to quality N for VBR, and how many bits does the message carry?",
+      "seconds": 46.0,
+      "answerable": true,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "expected_pages": [
+        [
+          "manual.pdf",
+          18
+        ]
+      ],
+      "answer": "The in-band message code that asks the encoder to switch to quality N for VBR is 5, and it carries a 4-bit message.",
+      "found": true,
+      "attempts": 1,
+      "citations": [
+        [
+          "manual.pdf",
+          18,
+          "exact"
+        ]
+      ]
+    },
+    {
+      "doc": "speex",
+      "question": "How many bits is the in-band message that acknowledges receiving packet N?",
+      "seconds": 2.6,
+      "answerable": true,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "expected_pages": [
+        [
+          "manual.pdf",
+          18
+        ]
+      ],
+      "answer": "The in-band message that acknowledges receiving packet N is 32 bits long.",
+      "found": true,
+      "attempts": 1,
+      "citations": [
+        [
+          "manual.pdf",
+          18,
+          "exact"
+        ]
+      ]
+    },
+    {
+      "doc": "speex",
+      "question": "How much more CPU does the highest complexity setting need than the lowest?",
+      "seconds": 2.9,
+      "answerable": true,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "expected_pages": [
+        [
+          "manual.pdf",
+          7
+        ]
+      ],
+      "answer": "The CPU requirements for complexity 10 are about 5 times higher than for complexity 1.",
+      "found": true,
+      "attempts": 1,
+      "citations": [
+        [
+          "manual.pdf",
+          7,
+          "exact"
+        ]
+      ]
+    },
+    {
+      "doc": "wavpack",
+      "question": "What happens if OPEN_WVC is not set but a correction file is available?",
+      "seconds": 24.5,
+      "answerable": true,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "expected_pages": [
+        [
+          "WavPack5LibraryDoc.pdf",
+          4
+        ]
+      ],
+      "answer": "If the OPEN_WVC flag is not set, lossy decoding will occur even if a correction file is available.",
+      "found": true,
+      "attempts": 1,
+      "citations": [
+        [
+          "WavPack5LibraryDoc.pdf",
+          4,
+          "exact"
+        ]
+      ]
+    },
+    {
+      "doc": "wavpack",
+      "question": "In WavPack's DSD mode, what counts as one sample?",
+      "seconds": 3.5,
+      "answerable": true,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "expected_pages": [
+        [
+          "WavPack5LibraryDoc.pdf",
+          1
+        ],
+        [
+          "WavPack5LibraryDoc.pdf",
+          9
+        ]
+      ],
+      "answer": "In WavPack's DSD mode, a \"sample\" is defined as 8 consecutive DSD bits stored in a byte, with the MSB first temporally.",
+      "found": true,
+      "attempts": 1,
+      "citations": [
+        [
+          "WavPack5LibraryDoc.pdf",
+          1,
+          "exact"
+        ]
+      ]
+    },
+    {
+      "doc": "glm",
+      "question": "Under which licenses is GLM distributed?",
+      "seconds": 33.7,
+      "answerable": true,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "expected_pages": [
+        [
+          "manual.pdf",
+          5
+        ]
+      ],
+      "answer": "GLM is distributed under the Happy Bunny License (Modified MIT License) and the MIT License.",
+      "found": true,
+      "attempts": 1,
+      "citations": [
+        [
+          "manual.pdf",
+          5,
+          "exact"
+        ],
+        [
+          "manual.pdf",
+          5,
+          "exact"
+        ]
+      ]
+    },
+    {
+      "doc": "scan",
+      "question": "What is the per diem for business travel?",
+      "seconds": 3.8,
+      "answerable": true,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "expected_pages": [
+        [
+          "scan.pdf",
+          5
+        ]
+      ],
+      "answer": "The daily allowance (per diem) for business travel is NOK 820.",
+      "found": true,
+      "attempts": 1,
+      "citations": [
+        [
+          "scan.pdf",
+          5,
+          "exact"
+        ]
+      ]
+    },
+    {
+      "doc": "scan",
+      "question": "Which extension do I call to report a lost badge?",
+      "seconds": 2.9,
+      "answerable": true,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "expected_pages": [
+        [
+          "scan.pdf",
+          6
+        ]
+      ],
+      "answer": "A lost badge must be reported to the security desk on internal extension 4417 (p. 6).",
+      "found": true,
+      "attempts": 1,
+      "citations": [
+        [
+          "scan.pdf",
+          6,
+          "exact"
+        ]
+      ]
+    },
+    {
+      "doc": "scan",
+      "question": "How many physiotherapy sessions are covered per year?",
+      "seconds": 2.5,
+      "answerable": true,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "expected_pages": [
+        [
+          "scan.pdf",
+          8
+        ]
+      ],
+      "answer": "Northwind covers 10 physiotherapy sessions per year for every employee (p. 8).",
+      "found": true,
+      "attempts": 1,
+      "citations": [
+        [
+          "scan.pdf",
+          8,
+          "exact"
+        ]
+      ]
+    },
+    {
+      "doc": "multi",
+      "question": "What is the per diem for business travel?",
+      "seconds": 16.1,
+      "answerable": true,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "expected_pages": [
+        [
+          "handbook.pdf",
+          5
+        ]
+      ],
+      "answer": "The daily allowance (per diem) for business travel is NOK 820.",
+      "found": true,
+      "attempts": 1,
+      "citations": [
+        [
+          "handbook.pdf",
+          5,
+          "exact"
+        ]
+      ]
+    },
+    {
+      "doc": "multi",
+      "question": "What happens if OPEN_WVC is not set but a correction file is available?",
+      "seconds": 16.6,
+      "answerable": true,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "expected_pages": [
+        [
+          "WavPack5LibraryDoc.pdf",
+          4
+        ]
+      ],
+      "answer": "If the OPEN_WVC flag is not set, lossy decoding will occur even if a correction file is available.",
+      "found": true,
+      "attempts": 1,
+      "citations": [
+        [
+          "WavPack5LibraryDoc.pdf",
+          4,
+          "exact"
+        ]
+      ]
+    },
+    {
+      "doc": "multi",
+      "question": "Under which licenses is GLM distributed?",
+      "seconds": 19.6,
+      "answerable": true,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "expected_pages": [
+        [
+          "manual.pdf",
+          5
+        ]
+      ],
+      "answer": "GLM is distributed under the Happy Bunny License (Modified MIT License) and the MIT License.",
+      "found": true,
+      "attempts": 1,
+      "citations": [
+        [
+          "manual.pdf",
+          5,
+          "exact"
+        ],
+        [
+          "manual.pdf",
+          5,
+          "exact"
+        ]
+      ]
+    },
+    {
+      "doc": "multi",
+      "question": "What is the boiling point of liquid nitrogen?",
+      "seconds": 30.6,
+      "answerable": false,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "answer": "The document doesn't cover the boiling point of liquid nitrogen; it contains information regarding the WavPack library and the GLM library.",
+      "found": false,
+      "attempts": 1,
+      "citations": []
+    },
+    {
+      "doc": "chat:handbook",
+      "question": "Who has to approve a team becoming remote-first?",
+      "seconds": 4.0,
+      "answerable": true,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "expected_pages": [
+        [
+          "handbook.pdf",
+          4
+        ]
+      ],
+      "answer": "The Director of Operations, Ingrid Solheim, must approve teams that want to become remote-first.",
+      "found": true,
+      "attempts": 1,
+      "citations": [
+        [
+          "handbook.pdf",
+          4,
+          "exact"
+        ]
+      ]
+    },
+    {
+      "doc": "chat:handbook",
+      "question": "What is her job title?",
+      "seconds": 2.4,
+      "answerable": true,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "expected_pages": [
+        [
+          "handbook.pdf",
+          4
+        ]
+      ],
+      "answer": "Her job title is Director of Operations.",
+      "found": true,
+      "attempts": 1,
+      "citations": [
+        [
+          "handbook.pdf",
+          4,
+          "exact"
+        ]
+      ]
+    },
+    {
+      "doc": "chat:handbook",
+      "question": "And how often can the home-office allowance be claimed?",
+      "seconds": 2.6,
+      "answerable": true,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "expected_pages": [
+        [
+          "handbook.pdf",
+          4
+        ]
+      ],
+      "answer": "The home-office equipment allowance can be claimed once every 3 years.",
+      "found": true,
+      "attempts": 1,
+      "citations": [
+        [
+          "handbook.pdf",
+          4,
+          "exact"
+        ]
+      ]
+    },
+    {
+      "doc": "chat:big",
+      "question": "What is the default retry limit of the Kestrel uploader?",
+      "seconds": 17.8,
+      "answerable": true,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "expected_pages": [
+        [
+          "big.md",
+          111
+        ]
+      ],
+      "answer": "The default retry limit for the Kestrel uploader is 7 attempts with a 90 second back-off.",
+      "found": true,
+      "attempts": 1,
+      "citations": [
+        [
+          "big.md",
+          111,
+          "exact"
+        ]
+      ]
+    },
+    {
+      "doc": "chat:big",
+      "question": "And how long is the back-off between attempts?",
+      "seconds": 17.8,
+      "answerable": true,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "expected_pages": [
+        [
+          "big.md",
+          111
+        ]
+      ],
+      "answer": "The back-off between attempts is 90 seconds.",
+      "found": true,
+      "attempts": 1,
+      "citations": [
+        [
+          "big.md",
+          111,
+          "exact"
+        ]
+      ]
+    },
+    {
+      "doc": "chat:gs",
+      "question": "What does the txtwrite device do?",
+      "seconds": 21.0,
+      "answerable": true,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "expected_pages": [
+        [
+          "Ghostscript.pdf",
+          271
+        ],
+        [
+          "Ghostscript.pdf",
+          286
+        ]
+      ],
+      "answer": "The txtwrite device outputs the text contained in the original document as Unicode. It offers different formats, including XML-escaped Unicode with format information, Unicode (UCS2) text approximating the original layout, and UTF-8 encoded text.",
+      "found": true,
+      "attempts": 1,
+      "citations": [
+        [
+          "Ghostscript.pdf",
+          271,
+          "exact"
+        ],
+        [
+          "Ghostscript.pdf",
+          286,
+          "exact"
+        ],
+        [
+          "Ghostscript.pdf",
+          286,
+          "exact"
+        ],
+        [
+          "Ghostscript.pdf",
+          286,
+          "exact"
+        ],
+        [
+          "Ghostscript.pdf",
+          286,
+          "exact"
+        ]
+      ]
+    },
+    {
+      "doc": "chat:gs",
+      "question": "Name two other high-level devices listed alongside it.",
+      "seconds": 17.5,
+      "answerable": true,
+      "correct": true,
+      "quotes_ok": true,
+      "page_ok": true,
+      "hallucinated": false,
+      "expected_pages": [
+        [
+          "Ghostscript.pdf",
+          285
+        ]
+      ],
+      "answer": "Two other high-level devices listed alongside txtwrite are pdfwrite and ps2write.",
+      "found": true,
+      "attempts": 1,
+      "citations": [
+        [
+          "Ghostscript.pdf",
+          285,
+          "exact"
+        ],
+        [
+          "Ghostscript.pdf",
+          286,
+          "exact"
+        ]
+      ]
+    }
+  ]
+}
