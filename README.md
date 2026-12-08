@@ -1,6 +1,6 @@
 # Chat with a PDF / Document: `docchat`
 
-**Project 2.2** from [PROJECT-IDEAS](../../docs/PROJECT-IDEAS.md#level-2--intermediate-a-weekend). Ask questions about PDFs (including scanned ones), Word, HTML or text files, one file, several, or a whole folder, and get answers from your local LLM. Each answer comes with **page-numbered quotes, and every quote is checked against the document** before you see it. Use it in the terminal (`docchat`) or in the browser (`docchat-ui`). Nothing leaves your machine.
+**Project 2.2** from [PROJECT-IDEAS](https://github.com/humorouswarrior/llamacpp-setup/blob/main/docs/PROJECT-IDEAS.md#level-2--intermediate-a-weekend). Ask questions about PDFs (including scanned ones), Word, HTML or text files, one file, several, or a whole folder, and get answers from your local LLM. Each answer comes with **page-numbered quotes, and every quote is checked against the document** before you see it. Use it in the terminal (`docchat`) or in the browser (`docchat-ui`). Nothing leaves your machine.
 
 > 🧭 **New here?** Read the step-by-step **[HOW-TO-USE.md](HOW-TO-USE.md)**. This README covers how it works, how well it works, and the tests.
 
@@ -298,7 +298,7 @@ projects/doc-chat/
 ├── docchat-ui             the web interface's server (standard library; imports docchat) → ~/.local/bin/docchat-ui
 ├── ui/
 │   ├── index.html         the whole web page: HTML, CSS and JavaScript, no external libraries (works offline)
-│   ├── docchat.desktop    app-menu launcher (copied to ~/.local/share/applications/)
+│   ├── docchat.desktop    app-menu launcher; install: sed "s|@HOME@|$HOME|g" ui/docchat.desktop > ~/.local/share/applications/docchat.desktop
 │   ├── icon.svg           its icon
 │   └── screenshot.png     the picture above
 └── tests/
