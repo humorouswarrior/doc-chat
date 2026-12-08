@@ -2,7 +2,7 @@
 
 # Chat with a PDF / Document: `docchat`
 
-[![CI](https://github.com/humorouswarrior/doc-chat/actions/workflows/ci.yml/badge.svg)](https://github.com/humorouswarrior/doc-chat/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE) [![Security](https://img.shields.io/badge/security-local--only%20·%20CSP%20·%20token-0b6e69)](SECURITY.md)
+[![CI](https://github.com/humorouswarrior/doc-chat/actions/workflows/ci.yml/badge.svg)](https://github.com/humorouswarrior/doc-chat/actions/workflows/ci.yml) [![Docs](https://img.shields.io/badge/docs-humorouswarrior.github.io%2Fdoc--chat-e0a85a)](https://humorouswarrior.github.io/doc-chat/) [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE) [![Security](https://img.shields.io/badge/security-local--only%20·%20CSP%20·%20token-0b6e69)](SECURITY.md)
 
 > **TL;DR**
 >

@@ -1,0 +1,33 @@
+# Documentation site: https://humorouswarrior.github.io/doc-chat/ (built by .github/workflows/docs.yml from the
+# Markdown files in this repository; nothing is duplicated).
+site_name: doc-chat
+site_description: Ask questions about PDFs, Word and HTML with a local LLM; every quoted citation is verified against the document
+site_url: https://humorouswarrior.github.io/doc-chat/
+repo_url: https://github.com/humorouswarrior/doc-chat
+repo_name: humorouswarrior/doc-chat
+docs_dir: site_src
+site_dir: site
+nav:
+  - Overview: index.md
+  - How to use: HOW-TO-USE.md
+  - Security: SECURITY.md
+theme:
+  name: material
+  palette:
+    scheme: slate
+    primary: custom
+    accent: custom
+  features: [navigation.sections, navigation.top, content.code.copy, search.highlight, toc.follow]
+extra_css: [assets/theme.css]
+markdown_extensions:
+  - tables
+  - admonition
+  - attr_list
+  - md_in_html
+  - toc: {permalink: true}
+  - pymdownx.highlight
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
