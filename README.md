@@ -7,7 +7,7 @@
 > **TL;DR**
 >
 > - **What:** questions over PDFs (scanned ones too), Word, HTML and text with a local LLM, from the terminal or a web interface.
-> - **Why trust it:** every quoted citation is matched against the document before you see it, and one click highlights it on the real page; no made-up answers from the default model on an 80-question evaluation; first answer on a 65-page manual 44.6 s → 3.9 s.
+> - **Why trust it:** every quoted citation is matched against the document before you see it, and one click highlights it on the real page; no made-up answers from the default model on an 80-question evaluation.
 > - **Private:** nothing leaves your machine ([SECURITY.md](SECURITY.md)).
 > - **Try it:** `docchat report.pdf "What is the refund policy?"` or `docchat-ui`.
 
@@ -25,7 +25,6 @@
 | **Hard set** (42 questions: rephrased questions, false premises, a 477-page manual, tables, a scanned PDF, 3 documents at once, multi-turn chats) | **33/37** `coder` · 33/37 `chat` · 32/37 `fast` (the first version scored 25/37) |
 | **Made-up answers** to questions the document doesn't answer | **`coder`: 0** (in every run of the shipped version) · `chat`: 3 · `fast`: 1 (see [evaluation](#final-results)) |
 | **Quotes** | **every citation found in the document**: all 240 answers (80 questions × 3 models) |
-| **Speed** | 10 pages ~3 s · 65-page manual: **~3–4 s for the first question** once it has been read ahead (in the web interface and interactive chats; 45 s without), ~2–3 s follow-ups · big documents ~15–25 s per question · scanned PDF ~1 s/page once (then cached) |
 | **Web interface** | `docchat-ui`: saved chats, drag-and-drop, live progress, click a citation to see the quote highlighted on the real page |
 | **Tests** | 35 engine tests ✅ · 26 web-interface tests ✅ (API + a real headless browser) · 80 evaluation questions × 3 models |
 
@@ -79,7 +78,7 @@ It's also in the app menu as **docchat**, and as **Open with → docchat** for P
 | **Add documents** | Drag files anywhere onto the window, use *Choose files…*, or type a **file or folder path** on this computer (opened in place, not copied). Uploads show progress; reading and OCR show live status; damaged or unsupported files are reported and not added. |
 | **Answers** | The same engine as `docchat`. Each answer says *Verified against the text*, *Not found in the documents* or *N quotes not found in the text*, plus the model and the time; the quotes follow as numbered sources. Page references like *(p. 5)* in the text are links. |
 | **Citations → page** | Click a citation: the page opens beside the chat with the quote **highlighted**. In the *Text* view that's the extracted text; in the *Page* view it's the real PDF page (rendered by `pdftoppm`), with the quoted words boxed from poppler's word positions. ‹ › or the arrow keys turn pages. |
-| **Reads ahead** | When a chat opens or a document is added, its text is sent to the model at once, while you type. The composer shows *Reading 65 pages ahead of your question…*, then **Ready · answers in a few seconds**. Asking something in another chat cancels the read-ahead instantly. See [Speed](#speed-what-takes-time-and-what-was-done). |
+| **Reads ahead** | When a chat opens or a document is added, its text is sent to the model at once, while you type. The composer shows *Reading 65 pages ahead of your question…*, then **Ready · answers in a few seconds**. Asking something in another chat cancels the read-ahead instantly. |
 | **Live progress, streamed answers** | Status streams from the server while it works (*OCR page 3/10*, *choosing search words*, *reading 16/542 pages*, *summarising part 4/12*) with a timer, then **the answer text appears as it is written**; the quote check runs when it's complete. Close the tab and come back: a running question re-attaches. |
 | **One model at a time** | Requests from all tabs and chats go through one queue, so the model is never asked two things at once (*waiting for 1 earlier request…*). The model picker lists the router's models; switching loads the new one on the next question. |
 | **Also** | Summarise button; Markdown export of a chat; clear the conversation (keep the documents); light/dark theme (follows the system, with a toggle); works on a phone-sized window; Alt+N for a new chat. |
@@ -158,33 +157,6 @@ An answer with `found: true` but **no citations** also fails the check and is re
 3. The combined summary is checked again. Each page it mentions gets the verified quote from the part notes, so every bullet has evidence, not just the few the model picked.
 
 **Measured on the 477-page Ghostscript manual** (1.13M characters, `coder`): 12 parts, **11 min 44 s** in total. The 10-bullet summary covers the whole manual: what Ghostscript is, building, command line, SAFER security, memory management, language bindings, transparency, OCR, PDF/A and PDF/X, drivers, colour management. Before the quote-attaching step, the 8 citations all came from pages 5–56. After it there were **19 citations spanning pages 5–419**: 18 verified, and **1 flagged ✗**, a quote the model paraphrased while combining. The warning is shown, as with any answer.
-
----
-
-## Speed: what takes time, and what was done
-
-Measured with llama-server's own timings (`coder`, this machine):
-
-| Question | Total | Where the time goes |
-|---|---|---|
-| First question, 65-page Speex manual | 44.6 s | **41.4 s reading the 32,000-token document** · 3.0 s writing the answer |
-| Follow-up, same manual | 2.8 s | 0.8 s (document already in the cache) · 2.0 s writing |
-| Searched question, 477-page Ghostscript manual | 16.7 s | 2.5 s choosing search words · **11.9 s reading ~10,000 tokens of pages** · 2.0 s writing |
-
-Nearly all the time is the model *reading*. Writing is 2–3 s. So the speed-ups change **when** and **how often** the model reads, never **what** it reads. The prompts and pages are identical, so answers can't get worse. Verified with the standard evaluation after the change (below).
-
-| Change | Result | Memory cost |
-|---|---|---|
-| **Read ahead** (`Chat.warm()`): when a document is opened, send exactly the prompt the first question will use, minus the question. The server has one slot (`-np 1`), so the question reuses all of it. Web interface: on opening a chat, adding documents, switching models, or the LLM server coming back. Interactive `docchat file.pdf`: in the background while you type | First question on the Speex manual **44.6 s → 3.9 s** (reads 22 new tokens instead of 32,000); GLM manual ~33 s → 3.0 s | none: it fills the same cache the question would |
-| **Read-aheads never get in the way:** another chat's question cancels a queued or running read-ahead. llama-server stops reading when the connection closes (measured: the next request then starts within ~1 s, instead of waiting ~26 s for the abandoned read) | a question elsewhere is answered at full speed (tested: < 25 s while a 40-s read-ahead was in progress) | none |
-| **Streamed answers** in the web interface: the answer text appears while it is written (`stream: true`; the quote check runs on the finished JSON) | text starts ~2–3 s sooner on every answer | none |
-| **Search index built once** per document (BM25 word counts) instead of on every question | ~0.3 s per question on a 542-page collection | a few MB of word counts |
-
-**Not done, on purpose:**
-- **Bigger batch sizes for faster reading.** VRAM is at 11.2 of 12.2 GB, and `-ub 2048` was already measured slower on `coder`.
-- **A larger prompt cache in RAM**, so several documents could stay cached at once. The 8 GB default caused an out-of-memory kill earlier; it stays at 1 GB.
-- **A smaller search budget** for big documents. It would read less per question, but that changes what the model sees, which is a quality risk.
-- **Reading ahead for searched documents** isn't possible: which pages get read depends on the question.
 
 ---
 
@@ -271,7 +243,6 @@ Hard set by area (all questions, including unanswerable):
 | Default model when none is loaded: `chat` → `coder` | `coder` is the only model with 0 made-up answers in every run of the shipped version | — | ✅ |
 | Big-document summary: map-reduce over ~100k parts | `--summary` only saw pages matching the word "summary" | 477 pages in 12 parts, ~10 min | ✅ |
 | Summary: attach the verified part quote for every page mentioned | the combined summary cited only p. 5–56 of 477 | see [§4](#4-summaries-of-big-documents-map-reduce) | ✅ |
-| **Speed:** read ahead, cancellable; streamed answers; search index built once | first question 44.6 s → 3.9 s on a 65-page manual; standard set re-run afterwards: see [Speed](#speed-what-takes-time-and-what-was-done) | ✅ |
 | Eval scoring fixes | models write "ORCA‑2026‑B" with non-breaking hyphens and "eight" for 8; a second page also states "720 dpi" | `fast` +3 that were really right | ✅ (the eval was wrong) |
 
 ---
