@@ -112,9 +112,33 @@ def build_scan(directory):
     return out
 
 
+FILLER_TOPICS = ["server", "model", "context", "tokens", "cache", "batch", "thread", "memory", "layer", "quantization",
+                 "sampling", "prompt", "template", "build", "backend", "device", "kernel", "tensor", "buffer", "request",
+                 "endpoint", "parameter", "option", "flag", "throughput", "latency", "graph", "weights", "format", "file"]
+FILLER_VERBS = ["controls", "limits", "sets", "reduces", "increases", "affects", "selects", "stores", "loads", "splits"]
+
+
+def filler_text(size):
+    """Deterministic technical-sounding prose (no network, no external files), for when ~/llama.cpp/docs isn't
+    there, e.g. in CI. Same shape as the real docs: many short paragraphs over a shared vocabulary, so keyword
+    search has to work to find the planted sentences."""
+    import random
+    rnd, paras, total = random.Random(20261208), [], 0
+    while total < size:
+        words = rnd.sample(FILLER_TOPICS, 6)
+        para = (f"## The {words[0]} {words[1]}\n\nThe {words[0]} {rnd.choice(FILLER_VERBS)} the {words[2]} of each "
+                f"{words[3]}; a larger {words[4]} {rnd.choice(FILLER_VERBS)} the {words[5]}. Section {len(paras) + 1} "
+                f"explains when to change the {words[1]} and how the {words[2]} {rnd.choice(FILLER_VERBS)} the {words[3]}.")
+        paras.append(para)
+        total += len(para) + 2
+    return "\n\n".join(paras)
+
+
 def build_big(directory, llama_docs=os.path.expanduser("~/llama.cpp/docs")):
     files = sorted(glob.glob(os.path.join(llama_docs, "**", "*.md"), recursive=True))
     text = "\n\n".join(open(f, errors="replace").read() for f in files)
+    if len(text) < 200_000:  # no llama.cpp checkout here (CI): generate a document of the same size instead
+        text = filler_text(300_000)
     text = (text * 2)[:600_000]  # ~200 pseudo-pages, well over docchat's 150k-character budget
     paras = text.split("\n\n")
     for frac, sentence in sorted(NEEDLES, reverse=True):
