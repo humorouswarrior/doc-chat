@@ -109,6 +109,22 @@ class Api(unittest.TestCase):
         self.assertIn(self.s.token.encode(), html)
         self.assertNotIn(b"__DOCCHAT_TOKEN__", html)
 
+    def test_security_headers_on_every_response(self):
+        for path, token in (("/", False), ("/api/chats", True), ("/api/chats", False)):
+            req = urllib.request.Request(self.s.base + path, headers={"X-Docchat-Token": self.s.token} if token else {})
+            try:
+                r = urllib.request.urlopen(req, timeout=10)
+            except urllib.error.HTTPError as e:  # the refused (403) response carries them too
+                r = e
+            with r:
+                h = r.headers
+                self.assertEqual((h["X-Content-Type-Options"], h["X-Frame-Options"]), ("nosniff", "DENY"), path)
+                self.assertEqual(h["Referrer-Policy"], "no-referrer")
+                if path == "/":
+                    csp = h["Content-Security-Policy"]
+                    self.assertIn("frame-ancestors 'none'", csp)
+                    self.assertIn("object-src 'none'", csp)
+
     def test_api_needs_token_and_local_host(self):
         self.assertEqual(self.s.req("/api/chats", token=False)[0], 403)
         self.assertEqual(self.s.req("/api/chats", headers={"X-Docchat-Token": "0" * 32})[0], 403)
