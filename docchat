@@ -78,6 +78,36 @@ def llm_body(body):
     if "gpt-oss" in CLOUD_MODEL:
         body["reasoning_effort"] = "low"
     return body
+
+
+def rate_limit_wait(status, headers, detail, attempt):
+    """Seconds to wait before retrying a cloud request that got HTTP 429, or None to give up. Uses Retry-After or
+    the "try again in 1.5s" hint in the message; waits at most a minute, four times per request."""
+    if status != 429 or backend() != "cloud" or attempt >= 4:
+        return None
+    try:
+        wait = float(headers.get("retry-after") or 0)
+    except ValueError:
+        wait = 0
+    m = re.search(r"try again in (?:(\d+)m)?([\d.]+)(ms|s)", detail or "")
+    if m:
+        wait = max(wait, int(m.group(1) or 0) * 60 + float(m.group(2)) / (1000 if m.group(3) == "ms" else 1))
+    return min(max(wait, 1.0) + 0.5, 60.0)
+
+
+def llm_open(req, timeout):
+    """urlopen for a model request, retrying a cloud API's rate limit (HTTP 429) after the wait it asks for."""
+    import time as _time
+    for attempt in range(5):
+        try:
+            return urllib.request.urlopen(req, timeout=timeout)
+        except urllib.error.HTTPError as e:
+            detail = e.read().decode(errors="replace")
+            wait = rate_limit_wait(e.code, e.headers, detail, attempt)
+            if wait is None:
+                e.detail = detail
+                raise
+            _time.sleep(wait)
 DOC_BUDGET = 150_000      # characters of document text sent to the model (~40–45k tokens of a 64k context)
 SEARCH_BUDGET = 40_000    # when a document is too big and has to be searched: read only the best ~40k chars
 # A cloud API's free tier caps each request at a few thousand tokens: smaller shares there.
@@ -526,7 +556,7 @@ class Handle:
                 pass
 
 
-def _post(body, handle=None, on_text=None):
+def _post(body, handle=None, on_text=None, attempt=0):
     """POST a chat completion; returns the reply text. Streams when on_text is given (called with the text so far)."""
     u = urllib.parse.urlparse(llm_url())
     secure = u.scheme == "https"
@@ -542,6 +572,11 @@ def _post(body, handle=None, on_text=None):
         r = conn.getresponse()
         if r.status != 200:
             detail = r.read().decode(errors="replace")
+            wait = rate_limit_wait(r.status, {k.lower(): v for k, v in r.getheaders()}, detail, attempt)
+            if wait is not None:  # a cloud API's rate limit: wait as asked, then try again
+                conn.close()
+                time.sleep(wait)
+                return _post(body, handle, on_text, attempt + 1)
             if r.status == 413 or ("context" in detail.lower() and ("exceed" in detail.lower() or "size" in detail.lower())):
                 raise ContextTooBig()  # 413: a cloud API's per-request token cap
             sys.exit(f"docchat: server error {r.status}: {detail[:200]}")
