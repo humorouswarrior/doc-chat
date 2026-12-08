@@ -1,5 +1,7 @@
 # Chat with a PDF / Document: `docchat`
 
+[![CI](https://github.com/humorouswarrior/doc-chat/actions/workflows/ci.yml/badge.svg)](https://github.com/humorouswarrior/doc-chat/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE) [![Security](https://img.shields.io/badge/security-local--only%20·%20CSP%20·%20token-0b6e69)](SECURITY.md)
+
 **Project 2.2** from [PROJECT-IDEAS](https://github.com/humorouswarrior/llamacpp-setup/blob/main/docs/PROJECT-IDEAS.md#level-2--intermediate-a-weekend). Ask questions about PDFs (including scanned ones), Word, HTML or text files, one file, several, or a whole folder, and get answers from your local LLM. Each answer comes with **page-numbered quotes, and every quote is checked against the document** before you see it. Use it in the terminal (`docchat`) or in the browser (`docchat-ui`). Nothing leaves your machine.
 
 ![docchat-ui demo: add a PDF, ask a question, get an answer verified against the text, click the citation to see the quote highlighted on the page](ui/demo.gif)
