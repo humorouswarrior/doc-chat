@@ -198,6 +198,9 @@ footer.composer { padding: 8px 28px 18px; flex: none; }
 .v-title span { color: var(--muted); font-size: 12px; }
 .seg { display: inline-flex; background: var(--sunken); border-radius: 8px; padding: 2px; margin-right: 6px; box-shadow: inset 0 0 0 1px var(--line); }
 .seg button { border: 0; background: transparent; padding: 0 10px; height: 26px; font-size: 12.5px; border-radius: 6px; color: var(--muted); font-weight: 500; }
+.seg.wide { display: flex; margin: 0; } .seg.wide button { flex: 1; }
+.seg button:disabled { opacity: .45; cursor: not-allowed; }
+.demo-note { font-size: 12px; color: var(--muted); line-height: 1.45; margin: 0 2px 4px; }
 .seg button.on { background: var(--raised); color: var(--ink); box-shadow: 0 0 0 1px var(--line), var(--shadow-sm); }
 .v-body { flex: 1; overflow: auto; padding: 22px; min-height: 0; }
 .paper { background: var(--raised); border: 1px solid var(--line); border-radius: 6px; box-shadow: var(--shadow); padding: 28px 30px; max-width: 760px; margin: 0 auto; }
@@ -261,7 +264,11 @@ dialog::backdrop { background: rgba(20, 18, 15, .38); backdrop-filter: blur(2px)
     <button class="btn quiet" id="new-chat" title="New chat (Alt+N)"><svg class="i"><use href="#i-plus"/></svg>New chat<kbd>Alt N</kbd></button>
     <div id="chat-list" role="list"></div>
     <div class="side-foot">
-      <div class="field">
+      <div class="field hidden" id="backend-field">
+        <label>Runs on</label>
+        <div class="seg wide" id="backend" role="radiogroup" aria-label="Where the model runs"><button data-b="local" role="radio">Local GPU</button><button data-b="cloud" role="radio">Cloud</button></div>
+      </div>
+      <div class="field" id="model-field">
         <label for="model">Model</label>
         <div class="select"><select id="model"></select><svg class="i"><use href="#i-down"/></svg></div>
       </div>
@@ -318,7 +325,7 @@ dialog::backdrop { background: rgba(20, 18, 15, .38); backdrop-filter: blur(2px)
       <div class="art"><svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"><path d="M8 3h6l4 4v11H8z"/><path d="M14 3v4h4"/><path d="M6 6v15h10" opacity=".55"/></svg></div>
       <div>Drop files here</div>
       <div class="row"><button class="btn solid" id="d-pick" type="button">Choose files…</button></div>
-      <div class="formats">PDF, including scanned · Word .docx · HTML · .txt · .md · .rst — up to 500 MB each</div>
+      <div class="formats" id="d-formats">PDF, including scanned · Word .docx · HTML · .txt · .md · .rst — up to 500 MB each</div>
     </div>
     <form class="path-row" id="d-path-form">
       <label class="in"><svg class="i"><use href="#i-folder"/></svg><input id="d-path" placeholder="or a path on this computer, e.g. ~/Documents/manuals" aria-label="File or folder path"></label>
@@ -394,6 +401,13 @@ const store = {
 // ── state ──────────────────────────────────────────────────────────────────
 const S = { status: null, chats: [], chat: null, running: {}, viewer: null, uploads: [], warm: {} };
 const model = () => $("#model").value;
+// where questions run: the local llama.cpp server or the cloud API (when both are available, the visitor chooses)
+function backend() {
+  const b = (S.status && S.status.backends) || { local: true, cloud: false };
+  const want = store.get("backend", "") || (b.default === "cloud" || !b.local ? "cloud" : "local");
+  return want === "cloud" && b.cloud ? "cloud" : b.local ? "local" : b.cloud ? "cloud" : "local";
+}
+const canAnswer = () => { const st = S.status || {}; return backend() === "cloud" ? !!(st.backends && st.backends.cloud) : !!st.server; };
 
 async function api(path, body) {
   const r = await fetch("/api/" + path, {
@@ -446,13 +460,26 @@ async function refreshStatus() {
     S.status = { server: false, models: [], error: e.message };
   }
   renderStatus(); renderChatList(); renderComposer();
-  if (wasUp === false && S.status.server && S.chat) warmUp();  // the LLM server just came up
+  if (wasUp === false && S.status.server && S.chat && backend() === "local") warmUp();  // the LLM server just came up
 }
 
 function renderStatus() {
-  const st = S.status, sel = $("#model");
-  $("#srv-dot").className = "dot " + (st.server ? "ok" : "bad");
-  $("#srv-text").textContent = st.error ? "docchat-ui not reachable" : st.server ? (st.loaded ? `${st.loaded} in memory` : "server up · no model loaded") : "LLM server not running";
+  const st = S.status, sel = $("#model"), b = st.backends || { local: st.server, cloud: false }, cloud = backend() === "cloud";
+  $("#backend-field").classList.toggle("hidden", !b.cloud && !st.demo);
+  for (const btn of $("#backend").children) {
+    btn.classList.toggle("on", btn.dataset.b === backend());
+    btn.setAttribute("aria-checked", btn.dataset.b === backend());
+    btn.disabled = btn.dataset.b === "local" ? !b.local : !b.cloud;
+    btn.title = btn.dataset.b === "local" ? (b.local ? "Your own llama.cpp server" : "No local LLM server is running here") : (b.cloud_model || "cloud model");
+  }
+  $("#model-field").classList.toggle("hidden", cloud);
+  $("#srv-dot").className = "dot " + (canAnswer() ? "ok" : "bad");
+  $("#srv-text").textContent = st.error ? "docchat-ui not reachable" : cloud ? `Cloud · ${(b.cloud_model || "").split("/").pop()}` :
+    st.server ? (st.loaded ? `${st.loaded} in memory` : "server up · no model loaded") : "LLM server not running";
+  $(".brand .name em").textContent = st.demo ? "demo" : "local";
+  $("#d-path-form").classList.toggle("hidden", !!st.demo);
+  $("#d-formats").textContent = `PDF, including scanned · Word .docx · HTML · .txt · .md · .rst — up to ${st.max_upload_mb || 500} MB each` +
+    (st.demo ? ` and ${st.max_pages || 40} pages` : "");
   const want = store.get("model", "") || st.default || "coder";
   const ids = st.models.map((m) => m.id);
   const keep = sel.value;
@@ -537,13 +564,13 @@ async function reloadChat() {
 // ── reading ahead: the documents go into the model's cache before the first question ──
 async function warmUp() {
   const c = S.chat;
-  if (!c || !c.files.length || c.big || c.ready || !S.status || !S.status.server) return;
+  if (!c || !c.files.length || c.big || c.ready || !S.status || !S.status.server || backend() !== "local") return;
   const key = c.id + "|" + model();
   if (S.warm[key]) return;
   const w = S.warm[key] = { started: Date.now(), chat: c.id };
   renderComposer();
   try {
-    const job = await api("warm", { chat: c.id, model: model() });
+    const job = await api("warm", { chat: c.id, model: model(), backend: "local" });
     await follow(job.job);
   } catch {}
   delete S.warm[key];
@@ -568,7 +595,8 @@ async function ask(question, summary) {
   if (!S.chat.files.length) { openAdd(); return toast("Add a document first"); }
   let job;
   try {
-    job = summary ? await api("summary", { chat: S.chat.id, model: model() }) : await api("ask", { chat: S.chat.id, question, model: model() });
+    const b = backend();
+    job = summary ? await api("summary", { chat: S.chat.id, model: model(), backend: b }) : await api("ask", { chat: S.chat.id, question, model: model(), backend: b });
   } catch (e) { return toast(e.message); }
   trackJob(job.job, S.chat.id, summary ? "summary" : "ask", summary ? "Summarise the documents" : question);
   render(); scrollDown();
@@ -688,12 +716,31 @@ function renderConversation() {
 }
 
 function emptyNoDocs() {
+  const st = S.status || {};
+  if (st.demo) return el("div", { class: "empty" }, el("div", { class: "art" }, docsArt()),
+    el("h1", {}, "Try it on a document"),
+    el("p", {}, "Answers come only from the documents, quote the page they came from, and every quote is checked against the text. " +
+      `Your files are visible only to this browser and are deleted ${st.ttl_minutes || 60} minutes after you last use them.`),
+    el("div", { class: "row" },
+      st.samples ? el("button", { class: "btn solid", onclick: addSamples }, icon("summary"), "Use the sample documents") : null,
+      el("button", { class: st.samples ? "btn" : "btn solid", onclick: () => $("#file-input").click() }, "Choose files…")),
+    el("div", { class: "formats" }, `Samples: a short employee handbook, and the same handbook as a scan with no text layer, to show the OCR. Your own files: up to ${st.max_upload_mb || 5} MB and ${st.max_pages || 40} pages.`));
   return el("div", { class: "empty" }, el("div", { class: "art" }, docsArt()),
     el("h1", {}, "Bring a document to start"),
-    el("p", {}, "PDFs, Word files, web pages or notes. Answers come only from your files, quote the page they came from, and every quote is checked against the text. Nothing leaves this computer."),
+    el("p", {}, "PDFs, Word files, web pages or notes. Answers come only from your files, quote the page they came from, and every quote is checked against the text." +
+      (backend() === "cloud" ? " Questions go to the cloud model you chose." : " Nothing leaves this computer.")),
     el("div", { class: "row" }, el("button", { class: "btn solid", onclick: () => $("#file-input").click() }, "Choose files…"),
       el("button", { class: "btn", onclick: openAdd }, icon("folder"), "Open a folder")),
     el("div", { class: "formats" }, "or drop files anywhere on this window"));
+}
+
+async function addSamples() {
+  if (!S.chat) await newChat();
+  try {
+    const job = await api("samples", { chat: S.chat.id });
+    trackJob(job.job, S.chat.id, "add", "Adding the sample documents").catch((e) => toast(e.message));
+    render();
+  } catch (e) { toast(e.message); }
 }
 
 function emptyWithDocs() {
@@ -827,17 +874,19 @@ function renderComposer() {
   const banner = $("#banner");
   banner.replaceChildren();
   if (st.error) banner.append(icon("alert"), "docchat-ui stopped. Start it again with ", el("code", {}, "docchat-ui"), " and reload.");
-  else if (S.status && !st.server) banner.append(icon("alert"), "The local LLM server isn't running. Start it with ", el("code", {}, "llm start"), " — this page notices when it's up.");
-  banner.classList.toggle("hidden", !(st.error || (S.status && !st.server)));
+  else if (S.status && !canAnswer()) banner.append(icon("alert"), ...(backend() === "cloud" ? ["The cloud model isn't configured on this server."] :
+    ["The local LLM server isn't running. Start it with ", el("code", {}, "llm start"), " — this page notices when it's up."]));
+  banner.classList.toggle("hidden", !(st.error || (S.status && !canAnswer())));
   const busy = c && Object.values(S.running).some((r) => r.chat === c.id && r.kind !== "add" && !r.error);
-  $("#send").disabled = !c || !c.files.length || !st.server;
-  $("#sum-btn").disabled = !c || !c.files.length || !st.server;
+  $("#send").disabled = !c || !c.files.length || !canAnswer();
+  $("#sum-btn").disabled = !c || !c.files.length || !canAnswer();
   $("#export-btn").disabled = !c || !c.turns.length;
   $("#clear-btn").disabled = !c || !c.turns.length;
   $("#q").placeholder = !c || !c.files.length ? "Add a document to start…" : busy ? "Ask another — it runs after the current one…" : "Ask about your documents…";
   const rd = $("#readiness");
   rd.className = ""; rd.replaceChildren();
-  if (!c || !c.files.length || !st.server) return;
+  if (!c || !c.files.length || !canAnswer()) return;
+  if (backend() === "cloud") { rd.append(icon("ok"), `Cloud model · ${((st.backends || {}).cloud_model || "").split("/").pop()}`); return; }
   const warming = Object.values(S.warm).some((x) => x.chat === c.id) || c.warming;
   if (c.big) rd.append(icon("search"), "Large collection · each question searches the best pages");
   else if (c.ready) { rd.className = "ready"; rd.append(icon("ok"), "Ready · answers in a few seconds"); }
@@ -934,6 +983,13 @@ $("#model").onchange = (e) => {
   store.set("model", e.target.value);
   toast(`Using ${e.target.value}. Switching loads it, which takes a moment once.`);
   reloadChat().then(warmUp);
+};
+$("#backend").onclick = (e) => {
+  const b = e.target.closest("button");
+  if (!b || b.disabled) return;
+  store.set("backend", b.dataset.b);
+  renderStatus(); renderComposer(); render();
+  if (b.dataset.b === "local") warmUp();
 };
 $("#theme-btn").onclick = () => {
   const dark = document.documentElement.dataset.theme ? document.documentElement.dataset.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;

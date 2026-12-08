@@ -63,10 +63,11 @@ class Server:
             with e:
                 return e.code, json.loads(e.read() or b"{}")
 
-    def events(self, job, partials=None):
+    def events(self, job, partials=None, headers=None):
         """Read a job's server-sent events to the end: (progress messages, final event). Streamed answer text
         goes to `partials` (a list) if given."""
-        with urllib.request.urlopen(f"{self.base}/api/events?job={job}&token={self.token}", timeout=900) as r:
+        r = urllib.request.Request(f"{self.base}/api/events?job={job}&token={self.token}", headers=headers or {})
+        with urllib.request.urlopen(r, timeout=900) as r:
             msgs = []
             for line in r:
                 if line.startswith(b"data: "):
@@ -252,6 +253,130 @@ class Api(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertIn("server", st)
         self.assertIn(st["default"], ("coder", "chat", "fast") + tuple(m["id"] for m in st["models"]))
+
+
+class Demo(unittest.TestCase):
+    """Public-demo mode (DOCCHAT_UI_DEMO=1): private per-visitor chats, small uploads, no server folders, samples,
+    expiry and rate limits."""
+
+    A, B = {"Cookie": "dcv=" + "a" * 32}, {"Cookie": "dcv=" + "b" * 32}
+
+    @classmethod
+    def setUpClass(cls):
+        cls.saved = {k: getattr(ui, k) for k in ("DEMO", "DEMO_SAMPLES", "DEMO_MAX_UPLOAD", "DEMO_MAX_PAGES", "LIMITER")}
+        cls.tmp = tempfile.mkdtemp(dir=DATA)
+        cls.pdf = fixtures.build_handbook(cls.tmp)
+        samples = os.path.join(cls.tmp, "samples")
+        os.makedirs(samples)
+        shutil.copy(cls.pdf, samples)
+        ui.DEMO, ui.DEMO_SAMPLES, ui.DEMO_MAX_UPLOAD = True, samples, 64 * 1024
+        ui.LIMITER = ui.Limiter(3, 4, 100)
+        cls.s = Server()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.s.stop()
+        for k, v in cls.saved.items():
+            setattr(ui, k, v)
+
+    def chat(self, who):
+        code, j = self.s.req("/api/chats", {}, headers=who)
+        self.assertEqual(code, 200, j)
+        return j["id"]
+
+    def test_page_sets_visitor_cookie_and_api_needs_it(self):
+        r = urllib.request.urlopen(self.s.base + "/", timeout=10)
+        cookie = r.headers["Set-Cookie"]
+        self.assertRegex(cookie, r"^dcv=[0-9a-f]{32};")
+        for attr in ("HttpOnly", "Secure", "SameSite=Strict"):
+            self.assertIn(attr, cookie)
+        self.assertEqual(self.s.req("/api/chats")[0], 403)
+        self.assertEqual(self.s.req("/api/chats", headers={"Cookie": "dcv=not-hex"})[0], 403)
+
+    def test_visitors_never_see_each_others_chats(self):
+        a = self.chat(self.A)
+        self.assertEqual(self.s.upload(a, self.pdf)[0], 403)  # no cookie at all
+        with open(self.pdf, "rb") as f:
+            data = f.read()
+        url = f"/api/upload?chat={a}&name=handbook.pdf"
+        code, j = self.s.req(url, raw=data, headers=self.A)
+        self.assertEqual(code, 200, j)
+        _, ev = self.s.events(j["job"], headers=self.A)
+        self.assertEqual(ev["type"], "done", ev)
+        self.assertIn(a, [c["id"] for c in self.s.req("/api/chats", headers=self.A)[1]])
+        self.assertNotIn(a, [c["id"] for c in self.s.req("/api/chats", headers=self.B)[1]])
+        self.assertNotIn(a, [c["id"] for c in self.s.req("/api/status", headers=self.B)[1]["chats"]])
+        self.assertEqual(self.s.req(f"/api/chat?id={a}", headers=self.B)[0], 404)
+        self.assertEqual(self.s.req(f"/api/page?chat={a}&file=handbook.pdf&page=1", headers=self.B)[0], 404)
+        self.assertEqual(self.s.req(url, raw=data, headers=self.B)[0], 404)
+        for path in ("delete", "rename", "ask", "summary", "clear"):
+            self.assertEqual(self.s.req("/api/" + path, {"chat": a, "question": "x", "title": "x"}, headers=self.B)[0], 404, path)
+        self.assertEqual(self.s.req(f"/api/chat?id={a}", headers=self.A)[0], 200)
+
+    def test_small_uploads_only_and_no_server_folders(self):
+        a = self.chat(self.A)
+        code, j = self.s.req(f"/api/upload?chat={a}&name=big.txt", raw=b"x" * (65 * 1024), headers=self.A)
+        self.assertEqual(code, 413)
+        self.assertIn("demo", j["error"])
+        code, j = self.s.req("/api/open", {"chat": a, "path": ROOT}, headers=self.A)
+        self.assertEqual(code, 403)
+
+    def test_page_cap(self):
+        ui.DEMO_MAX_PAGES = 1
+        try:
+            a = self.chat(self.A)
+            with open(self.pdf, "rb") as f:
+                _, j = self.s.req(f"/api/upload?chat={a}&name=handbook.pdf", raw=f.read(), headers=self.A)
+            _, ev = self.s.events(j["job"], headers=self.A)
+            self.assertIn("pages", json.dumps(ev))
+            self.assertEqual(self.s.req(f"/api/chat?id={a}", headers=self.A)[1]["files"], [])
+        finally:
+            ui.DEMO_MAX_PAGES = 40
+
+    def test_samples(self):
+        a = self.chat(self.A)
+        code, j = self.s.req("/api/samples", {"chat": a}, headers=self.A)
+        self.assertEqual(code, 200, j)
+        _, ev = self.s.events(j["job"], headers=self.A)
+        self.assertEqual(ev["type"], "done", ev)
+        files = self.s.req(f"/api/chat?id={a}", headers=self.A)[1]["files"]
+        self.assertEqual([f["name"] for f in files], ["handbook.pdf"])
+        self.assertTrue(os.path.exists(self.pdf))  # samples are read in place, never deleted with a chat
+
+    def test_status_reports_demo_and_backends(self):
+        st = self.s.req("/api/status", headers=self.A)[1]
+        self.assertTrue(st["demo"])
+        self.assertEqual(st["max_upload_mb"], 0)  # 64 KB in this test
+        self.assertEqual(set(st["backends"]), {"local", "cloud", "default", "cloud_model"})
+
+    def test_rate_limit(self):
+        c = {"Cookie": "dcv=" + "c" * 32, "X-Forwarded-For": "203.0.113.7"}
+        a = self.chat(c)
+        codes = [self.s.req("/api/ask", {"chat": a, "question": "hi", "backend": "cloud"}, headers=c)[0] for _ in range(4)]
+        self.assertEqual(codes, [200, 200, 200, 429])  # 3 a minute
+        # a fresh cookie from the same address doesn't reset the limit; a forged earlier hop doesn't either
+        d = {"Cookie": "dcv=" + "d" * 32, "X-Forwarded-For": "198.51.100.1, 203.0.113.7"}
+        self.assertEqual(self.s.req("/api/ask", {"chat": self.chat(d), "question": "hi"}, headers=d)[0], 429)
+        e = {**self.B, "X-Forwarded-For": "203.0.113.8"}
+        self.assertEqual(self.s.req("/api/ask", {"chat": self.chat(e), "question": "hi"}, headers=e)[0], 200)
+
+    def test_jobs_of_other_visitors_are_hidden(self):
+        a = self.chat(self.A)
+        with open(self.pdf, "rb") as f:
+            _, j = self.s.req(f"/api/upload?chat={a}&name=handbook.pdf", raw=f.read(), headers=self.A)
+        r = urllib.request.Request(f"{self.s.base}/api/events?job={j['job']}&token={self.s.token}", headers=self.B)
+        with self.assertRaises(urllib.error.HTTPError) as e:
+            urllib.request.urlopen(r, timeout=30)
+        self.assertEqual(e.exception.code, 404)
+
+    def test_expiry(self):
+        a = self.chat(self.A)
+        st = ui.Handler.app.store
+        d = st.get(a, self.A["Cookie"][4:]).dir
+        st.get(a, self.A["Cookie"][4:]).meta["updated"] -= 7200
+        st.expire(3600)
+        self.assertEqual(self.s.req(f"/api/chat?id={a}", headers=self.A)[0], 404)
+        self.assertFalse(os.path.exists(d))
 
 
 @unittest.skipUnless(llm_up(), "llama-server not running (llm start)")

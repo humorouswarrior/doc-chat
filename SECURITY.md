@@ -6,8 +6,11 @@ them through the web interface.
 
 ## Nothing leaves the machine
 
-- Answers come from a **local** model (llama.cpp's `llama-server` on `127.0.0.1`). No document text, question or
-  answer is sent to any external service.
+- By default, answers come from a **local** model (llama.cpp's `llama-server` on `127.0.0.1`). No document text,
+  question or answer is sent to any external service.
+- The **cloud** backend is opt-in: it is offered only when an API key is configured (`LLM_CLOUD_KEY_FILE`), and the UI
+  shows which backend each question used. Choosing it sends the question and the relevant document text to that
+  provider.
 - Scanned pages are OCR'd locally with Tesseract; extracted text is cached under `~/.cache/docchat`.
 
 ## The web interface is for this machine only
@@ -20,6 +23,24 @@ to send requests to `http://127.0.0.1`. Three layers stop that:
 | **Listens on 127.0.0.1 only** | other machines on the network |
 | **Host header check** (`127.0.0.1`, `localhost`, `[::1]` only) | DNS rebinding, where a malicious site points its own domain at your machine |
 | **Per-run secret token**, compared in constant time | any page that isn't the one this server just served: a new random token is generated at every start and embedded only in that page |
+
+## The public demo
+
+`DOCCHAT_UI_DEMO=1` is for hosting it on the internet, behind a TLS proxy:
+
+- **Private per visitor.** The page sets an anonymous, random `HttpOnly; Secure; SameSite=Strict` cookie. Every chat
+  records the cookie that created it, and another visitor's chat, page image or job stream answers `404`, as if it
+  didn't exist.
+- **Short-lived.** Chats and their uploads are deleted an hour after their last use.
+- **Small uploads.** Each file is limited to 5 MB and 40 pages. Opening a path on the server is refused, so visitors can
+  read only the files they upload and the bundled samples.
+- **Limited.** Questions are limited per visitor address (5 a minute and 40 a day), and the demo has a daily total of
+  300, to protect the free model quota. A summary counts as 3 questions. The address is the last `X-Forwarded-For`
+  entry, the one the TLS proxy adds; earlier entries could be forged and are ignored. Clearing the cookie doesn't reset
+  the limit.
+- **Allowed hosts.** The Host check accepts only the names in `DOCCHAT_UI_HOSTS` in addition to the local names, and
+  the server refuses to listen beyond `127.0.0.1` unless demo mode is on.
+- The cloud API key is read from a file on the server (`LLM_CLOUD_KEY_FILE`). It is never sent to the browser.
 
 ## Browser hardening
 

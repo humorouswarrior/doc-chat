@@ -25,6 +25,64 @@ INDEX = os.path.join(HERE, "ui", "index.html")
 MAX_UPLOAD = 500 * 1024 * 1024
 PAGE_IMG_DPI = 110
 
+# Public-demo mode (DOCCHAT_UI_DEMO=1), for hosting it on the internet: every visitor gets private chats (an
+# anonymous cookie; nobody sees anyone else's documents), uploads are small and deleted after an hour without use,
+# opening server folders is off, sample documents are one click away, and questions are rate limited.
+DEMO = os.environ.get("DOCCHAT_UI_DEMO", "").lower() in ("1", "true", "yes")
+DEMO_HOSTS = {h.strip() for h in os.environ.get("DOCCHAT_UI_HOSTS", "").split(",") if h.strip()}
+DEMO_SAMPLES = os.environ.get("DOCCHAT_UI_SAMPLES", "")
+DEMO_TTL = int(os.environ.get("DOCCHAT_UI_TTL", 3600))
+DEMO_MAX_UPLOAD = int(os.environ.get("DOCCHAT_UI_MAX_UPLOAD_MB", 5)) * 1024 * 1024
+DEMO_MAX_PAGES = int(os.environ.get("DOCCHAT_UI_MAX_PAGES", 40))
+DEMO_LIMITS = (int(os.environ.get("DOCCHAT_UI_PER_MINUTE", 5)), int(os.environ.get("DOCCHAT_UI_PER_DAY", 40)),
+               int(os.environ.get("DOCCHAT_UI_GLOBAL_PER_DAY", 300)))
+LOCAL_HOSTS = {"127.0.0.1", "localhost", "[::1]"}
+
+
+def allowed_host(host):
+    return host in LOCAL_HOSTS or host in DEMO_HOSTS
+
+
+class Limiter:
+    """Questions per visitor per minute and per day, and for everyone per day (protects a free model quota)."""
+
+    def __init__(self, per_minute, per_day, global_day):
+        self.per_minute, self.per_day, self.global_day = per_minute, per_day, global_day
+        self.lock, self.recent, self.day, self.counts, self.total = threading.Lock(), {}, None, {}, 0
+
+    def check(self, who, cost=1):
+        now = time.time()
+        with self.lock:
+            today = int(now // 86400)
+            if today != self.day:
+                self.day, self.counts, self.total, self.recent = today, {}, 0, {}
+            if self.total + cost > self.global_day:
+                raise ApiError(429, "the demo has reached today's question limit; please try again tomorrow")
+            if self.counts.get(who, 0) + cost > self.per_day:
+                raise ApiError(429, f"you've reached the demo's limit of {self.per_day} questions today")
+            q = [t for t in self.recent.get(who, []) if now - t < 60]
+            if len(q) >= self.per_minute:
+                raise ApiError(429, f"too many questions in a minute; wait {int(60 - (now - q[0])) + 1} s")
+            self.recent[who] = q + [now]
+            self.counts[who] = self.counts.get(who, 0) + cost
+            self.total += cost
+
+
+LIMITER = Limiter(*DEMO_LIMITS)
+
+
+def backends():
+    """Which model backends can answer: the local llama.cpp server (if running) and the cloud API (if a key is set)."""
+    return {"local": server_models()["server"], "cloud": bool(os.environ.get("LLM_CLOUD_KEY_FILE") or os.environ.get("LLM_CLOUD_KEY")),
+            "default": dc.backend(), "cloud_model": dc.CLOUD_MODEL}
+
+
+def choose_backend(requested):
+    b = requested if requested in ("local", "cloud") else dc.backend()
+    if DEMO and b == "local" and not server_models()["server"]:
+        b = "cloud"  # the hosted demo has no local server: the cloud model answers
+    return b
+
 
 # ── chats on disk ────────────────────────────────────────────────────────────
 class Session:
@@ -74,18 +132,18 @@ class Store:
             except (OSError, ValueError):
                 continue  # half-written or foreign folder: ignore
 
-    def new(self, title="New chat"):
+    def new(self, title="New chat", owner=None):
         with self.lock:
             sid = uuid.uuid4().hex[:12]
             now = time.time()
-            s = Session(sid, {"title": title, "created": now, "updated": now, "files": [], "turns": []})
+            s = Session(sid, {"title": title, "created": now, "updated": now, "files": [], "turns": [], "owner": owner})
             s.save()
             self.sessions[sid] = s
             return s
 
-    def get(self, sid):
+    def get(self, sid, owner=None):
         s = self.sessions.get(sid or "")
-        if not s:
+        if not s or (DEMO and s.meta.get("owner") != owner):  # someone else's chat looks like no chat at all
             raise ApiError(404, "no such chat")
         return s
 
@@ -95,8 +153,18 @@ class Store:
             shutil.rmtree(s.dir, ignore_errors=True)
             del self.sessions[sid]
 
-    def listing(self):
-        return sorted((s.summary() for s in self.sessions.values()), key=lambda x: -x["updated"])
+    def listing(self, owner=None):
+        return sorted((s.summary() for s in self.sessions.values() if not DEMO or s.meta.get("owner") == owner),
+                      key=lambda x: -x["updated"])
+
+    def expire(self, ttl):
+        """Demo mode: delete chats (and their uploads) not used for `ttl` seconds."""
+        cutoff = time.time() - ttl
+        with self.lock:
+            for sid, s in list(self.sessions.items()):
+                if s.meta.get("updated", 0) < cutoff:
+                    shutil.rmtree(s.dir, ignore_errors=True)
+                    del self.sessions[sid]
 
 
 # ── jobs: one worker, so the model is never asked two things at once ─────────
@@ -313,10 +381,10 @@ class App:
     def slot_key(s, model):
         return s.id, model, tuple(f["path"] for f in s.meta["files"])
 
-    def warm(self, s, model):
+    def warm(self, s, model, backend="local"):
         """Read this chat's documents into the model's cache now, so the first question takes seconds."""
         def run(job):
-            if not s.meta["files"] or not server_models()["server"]:
+            if backend != "local" or not s.meta["files"] or not server_models()["server"]:
                 return {"skipped": True}
             key = self.slot_key(s, model)
             if self.worker.slot == key:
@@ -367,6 +435,11 @@ class App:
                     if own:
                         os.remove(p)
                     continue
+                if DEMO and own and len(pages) > DEMO_MAX_PAGES:
+                    failed.append({"name": n, "error": f"the demo reads documents of up to {DEMO_MAX_PAGES} pages "
+                                                       f"(this one has {len(pages)}); run docchat yourself for longer ones"})
+                    os.remove(p)
+                    continue
                 with self.store.lock:
                     taken = {f["name"] for f in s.meta["files"]}
                     if any(os.path.realpath(f["path"]) == os.path.realpath(p) for f in s.meta["files"]):
@@ -382,16 +455,21 @@ class App:
             return {"added": added, "failed": failed, "state": self.state(s)}
         return self.worker.submit("add", s.id, run, ", ".join(names))
 
-    def ask(self, s, question, model, summary=False):
+    def ask(self, s, question, model, summary=False, backend="local"):
         def run(job):
+            with dc.use_backend(backend):
+                return answer(job)
+
+        def answer(job):
             if not s.meta["files"]:
                 raise ApiError(400, "add a document first")
             t0 = time.time()
             with self.store.lock:
                 chat = s.build_chat()
-            if not server_models()["server"]:
-                raise ApiError(503, f"the local LLM server is not running at {dc.URL}: start it with `llm start`")
-            chat.model = model or dc.pick_model(None)
+            if backend == "local" and not server_models()["server"]:
+                raise ApiError(503, f"the local LLM server is not running at {dc.URL}: start it with `llm start`, "
+                               "or choose the cloud model")
+            chat.model = dc.pick_model(None) if backend == "cloud" else (model or dc.pick_model(None))
             job.emit(type="progress", msg=f"asking {chat.model}…")
             chat.on_text = lambda text: text and job.emit(type="partial", text=text)
             self.worker.slot = None  # the cache now holds this request, whatever it was before
@@ -404,7 +482,7 @@ class App:
             res.pop("pages_read_idx", None)
             turn = {"id": uuid.uuid4().hex[:10], "kind": "summary" if summary else "question",
                     "question": "Summarise the documents" if summary else question, "result": res,
-                    "model": chat.model, "seconds": round(time.time() - t0, 1), "at": time.time()}
+                    "model": chat.model, "backend": backend, "seconds": round(time.time() - t0, 1), "at": time.time()}
             with self.store.lock:
                 s.meta["turns"].append(turn)
                 self.touch(s, title_from=None if summary else question)
@@ -474,7 +552,7 @@ class Handler(BaseHTTPRequestHandler):
     def check_origin(self, params):
         """Only this machine's pages may use the API: right Host (no DNS rebinding) and the per-run token."""
         host = (self.headers.get("Host") or "").split(":")[0]
-        if host not in ("127.0.0.1", "localhost", "[::1]"):
+        if not allowed_host(host):
             raise ApiError(403, "forbidden host")
         token = self.headers.get("X-Docchat-Token") or params.get("token", [""])[0]
         if not secrets.compare_digest(token, self.app.token):
@@ -487,11 +565,14 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if method == "GET" and url.path in ("/", "/index.html"):
                 host = (self.headers.get("Host") or "").split(":")[0]
-                if host not in ("127.0.0.1", "localhost", "[::1]"):
+                if not allowed_host(host):
                     raise ApiError(403, "forbidden host")
                 with open(INDEX, encoding="utf-8") as f:
                     body = f.read().replace("__DOCCHAT_TOKEN__", self.app.token).encode()
                 self.send_response(200)
+                if DEMO and not self.visitor():  # an anonymous id for this browser: its chats are its own
+                    self.send_header("Set-Cookie", f"dcv={secrets.token_hex(16)}; Path=/; HttpOnly; Secure; SameSite=Strict; "
+                                                   f"Max-Age={DEMO_TTL * 24}")
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Content-Length", str(len(body)))
                 self.send_header("Cache-Control", "no-store")
@@ -506,24 +587,29 @@ class Handler(BaseHTTPRequestHandler):
             self.check_origin(params)
             app, store = self.app, self.app.store
             path = url.path[5:]
+            who = self.visitor()
+            if DEMO and not who:
+                raise ApiError(403, "reload the page (no session cookie)")
             if method == "GET":
                 if path == "status":
                     st = server_models()
-                    return self.send_json({**st, "default": st["loaded"] or "coder",
-                                           "ocr": bool(shutil.which("tesseract")), "chats": store.listing()})
+                    return self.send_json({**st, "default": st["loaded"] or "coder", "backends": backends(),
+                                           "demo": DEMO, "max_upload_mb": (DEMO_MAX_UPLOAD if DEMO else MAX_UPLOAD) // 2 ** 20, "max_pages": DEMO_MAX_PAGES,
+                                           "samples": bool(DEMO_SAMPLES), "ttl_minutes": DEMO_TTL // 60 if DEMO else None,
+                                           "ocr": bool(shutil.which("tesseract")), "chats": store.listing(who)})
                 if path == "chats":
-                    return self.send_json(store.listing())
+                    return self.send_json(store.listing(who))
                 if path == "chat":
-                    return self.send_json(app.state(store.get(p1("id")), p1("model")))
+                    return self.send_json(app.state(store.get(p1("id"), who), p1("model")))
                 if path == "page":
-                    s = store.get(p1("chat"))
+                    s = store.get(p1("chat"), who)
                     try:
                         page = int(p1("page", "0"))
                     except ValueError:
                         raise ApiError(400, "page must be a number")
                     return self.send_json(app.page(s, p1("file", ""), page, params.get("quote", [])))
                 if path == "page.png":
-                    s = store.get(p1("chat"))
+                    s = store.get(p1("chat"), who)
                     f = s.file(p1("file", ""))
                     if not f or f["kind"] != "pdf":
                         raise ApiError(404, "page images exist only for PDFs")
@@ -543,16 +629,26 @@ class Handler(BaseHTTPRequestHandler):
                     self.wfile.write(data)
                     return
                 if path == "events":
+                    job = app.worker.jobs.get(p1("job", ""))
+                    if DEMO and job is not None:
+                        store.get(job.sid, who)  # only the owner of the chat may follow its jobs
                     return self.stream(p1("job", ""), int(p1("from", "0") or 0))
                 raise ApiError(404, "not found")
             if method == "POST":
                 if path == "upload":
-                    return self.upload(store.get(p1("chat")), p1("name", ""))
+                    return self.upload(store.get(p1("chat"), who), p1("name", ""))
                 body = self.body_json()
                 if path == "chats":
-                    s = store.new()
+                    s = store.new(owner=who)
                     return self.send_json(app.state(s))
-                s = store.get(body.get("chat"))
+                s = store.get(body.get("chat"), who)
+                if path == "samples":
+                    if not DEMO_SAMPLES or not os.path.isdir(DEMO_SAMPLES):
+                        raise ApiError(404, "no sample documents on this server")
+                    files = sorted(os.path.join(DEMO_SAMPLES, f) for f in os.listdir(DEMO_SAMPLES)
+                                   if os.path.splitext(f)[1].lower() in dc.FORMATS)
+                    job = app.add_files(s, files, [os.path.basename(f) for f in files], [False] * len(files))
+                    return self.send_json({"job": job.id})
                 if path == "rename":
                     title = str(body.get("title", "")).strip()[:120]
                     if not title:
@@ -565,6 +661,8 @@ class Handler(BaseHTTPRequestHandler):
                     store.delete(s.id)
                     return self.send_json({"ok": True})
                 if path == "open":
+                    if DEMO:
+                        raise ApiError(403, "opening folders on the server is turned off in the demo; upload a file instead")
                     raw = os.path.expanduser(str(body.get("path", "")).strip())
                     if not raw:
                         raise ApiError(400, "enter a file or folder path")
@@ -595,12 +693,18 @@ class Handler(BaseHTTPRequestHandler):
                         raise ApiError(400, "the question is empty")
                     if len(q) > 4000:
                         raise ApiError(400, "the question is too long (4,000 characters max)")
-                    return self.send_json({"job": app.ask(s, q, body.get("model")).id})
+                    b = choose_backend(body.get("backend"))
+                    if DEMO:
+                        LIMITER.check(self.client())
+                    return self.send_json({"job": app.ask(s, q, body.get("model"), backend=b).id})
                 if path == "warm":
                     model = str(body.get("model") or "") or server_models()["loaded"] or "coder"
-                    return self.send_json({"job": app.warm(s, model).id})
+                    return self.send_json({"job": app.warm(s, model, choose_backend(body.get("backend"))).id})
                 if path == "summary":
-                    return self.send_json({"job": app.ask(s, None, body.get("model"), summary=True).id})
+                    b = choose_backend(body.get("backend"))
+                    if DEMO:
+                        LIMITER.check(self.client(), cost=3)  # a summary of a long document takes several model calls
+                    return self.send_json({"job": app.ask(s, None, body.get("model"), summary=True, backend=b).id})
                 if path == "clear":
                     with store.lock:
                         s.meta["turns"] = []
@@ -621,10 +725,11 @@ class Handler(BaseHTTPRequestHandler):
         if os.path.splitext(name)[1].lower() not in dc.FORMATS:
             raise ApiError(415, f"{name}: unsupported format (use {', '.join(sorted(dc.FORMATS))})")
         n = int(self.headers.get("Content-Length") or 0)
+        limit = DEMO_MAX_UPLOAD if DEMO else MAX_UPLOAD
         if n <= 0:
             raise ApiError(400, f"{name} is empty")
-        if n > MAX_UPLOAD:
-            raise ApiError(413, f"{name} is larger than {MAX_UPLOAD // 2 ** 20} MB")
+        if n > limit:
+            raise ApiError(413, f"{name} is larger than {limit // 2 ** 20} MB" + (" (the demo's limit)" if DEMO else ""))
         folder = os.path.join(s.dir, "files")
         os.makedirs(folder, exist_ok=True)
         dest = os.path.join(folder, unique_name(name, set(os.listdir(folder))))
@@ -641,6 +746,20 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(400, "upload interrupted")
         job = self.app.add_files(s, [dest], [name], [True])
         self.send_json({"job": job.id})
+
+    def client(self):
+        """The visitor's address for rate limits: the last X-Forwarded-For entry (added by our own TLS proxy; earlier
+        entries could be forged by the client), else the connection's address. Not the cookie, which is easy to drop."""
+        hops = [h.strip() for h in (self.headers.get("X-Forwarded-For") or "").split(",") if h.strip()]
+        return hops[-1] if hops else self.client_address[0]
+
+    def visitor(self):
+        """Demo mode: this browser's anonymous id (the dcv cookie), or None."""
+        for part in (self.headers.get("Cookie") or "").split(";"):
+            k, _, v = part.strip().partition("=")
+            if k == "dcv" and re.fullmatch(r"[0-9a-f]{32}", v):
+                return v
+        return None
 
     def stream(self, jid, start):
         """Server-sent events: progress lines, then one done/error event."""
@@ -679,6 +798,12 @@ class Handler(BaseHTTPRequestHandler):
 
 def make_server(port, host="127.0.0.1"):
     Handler.app = App()
+    if DEMO:  # visitors' chats and uploads go an hour after their last use
+        def sweep():
+            while True:
+                Handler.app.store.expire(DEMO_TTL)
+                time.sleep(60)
+        threading.Thread(target=sweep, daemon=True).start()
     for p in [port] + list(range(port + 1, port + 20)) if port else [0]:
         try:
             srv = ThreadingHTTPServer((host, p), Handler)
@@ -721,18 +846,22 @@ def main():
     ap.add_argument("files", nargs="*", help="files or folders to open in a new chat")
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--no-browser", action="store_true", help="don't open the browser")
+    ap.add_argument("--host", default="127.0.0.1", help="address to listen on (0.0.0.0 only behind a proxy, with "
+                                                        "DOCCHAT_UI_DEMO=1 and DOCCHAT_UI_HOSTS set)")
     a = ap.parse_args()
+    if a.host not in ("127.0.0.1", "localhost", "::1") and not DEMO:
+        sys.exit("docchat-ui: listening beyond this computer needs DOCCHAT_UI_DEMO=1 (private per-visitor chats)")
     for f in a.files:
         if not os.path.exists(f):
             sys.exit(f"docchat-ui: not found: {f}")
-    other = running_instance(a.port)
+    other = None if DEMO else running_instance(a.port)
     if other:  # one server per data folder: reuse it instead of starting a second one
         url = hand_over(*other, a.files) if a.files else other[0]
         print(f"docchat-ui is already running: {url}")
         if not a.no_browser:
             webbrowser.open(url)
         return
-    srv = make_server(a.port)
+    srv = make_server(a.port, a.host)
     url = f"http://127.0.0.1:{srv.server_address[1]}/"
     if a.files:
         s = Handler.app.store.new()

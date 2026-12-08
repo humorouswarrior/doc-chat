@@ -86,6 +86,23 @@ It's also in the app menu as **docchat**, and as **Open with → docchat** for P
 
 **Security.** It listens on `127.0.0.1` only. Every API call needs a random token embedded in the page, generated at each start, and requests must use a local `Host` name (against DNS rebinding). So other websites open in your browser can't read your files or chats through it. Upload names are reduced to a plain file name inside the chat's own folder (`../../x` can't escape). Running `docchat-ui` again reuses the running instance (any files are passed to it) instead of starting a second server on the same data.
 
+### Local or cloud model, and the hosted demo
+
+Questions run on the **local** llama.cpp server by default. With a key for an OpenAI-compatible API, a **Runs on:
+Local GPU / Cloud** switch appears in the sidebar and each question goes where it says (the default cloud is Groq's
+free tier, `openai/gpt-oss-120b`):
+
+```fish
+set -x LLM_CLOUD_KEY_FILE ~/.config/groq_key   # LLM_CLOUD_URL and LLM_CLOUD_MODEL pick another provider or model
+docchat-ui                                     # LLM_BACKEND=cloud makes the cloud the default
+```
+
+`DOCCHAT_UI_DEMO=1` turns it into a **public demo** that can sit behind a TLS proxy (`--host 0.0.0.0`,
+`DOCCHAT_UI_HOSTS=your.host.name`). Each browser gets an anonymous cookie and sees only its own chats. Uploads are
+limited to 5 MB and 40 pages and deleted an hour after their last use. Opening folders on the server is switched off.
+Sample documents (`DOCCHAT_UI_SAMPLES`, see [`samples/`](samples/)) are one click away. Questions are rate limited per
+visitor and per day. See [SECURITY.md](SECURITY.md#the-public-demo).
+
 ---
 
 ## How it works
