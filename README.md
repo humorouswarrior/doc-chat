@@ -2,6 +2,10 @@
 
 **Project 2.2** from [PROJECT-IDEAS](https://github.com/humorouswarrior/llamacpp-setup/blob/main/docs/PROJECT-IDEAS.md#level-2--intermediate-a-weekend). Ask questions about PDFs (including scanned ones), Word, HTML or text files, one file, several, or a whole folder, and get answers from your local LLM. Each answer comes with **page-numbered quotes, and every quote is checked against the document** before you see it. Use it in the terminal (`docchat`) or in the browser (`docchat-ui`). Nothing leaves your machine.
 
+![docchat-ui demo: add a PDF, ask a question, get an answer verified against the text, click the citation to see the quote highlighted on the page](ui/demo.gif)
+
+*A real run, recorded in a headless browser: the local `coder` model on an RX 7700 XT answers in 2.4 s. Only the document read-ahead is played faster.*
+
 > 🧭 **New here?** Read the step-by-step **[HOW-TO-USE.md](HOW-TO-USE.md)**. This README covers how it works, how well it works, and the tests.
 
 | | Result (final version, 2026-10-26, all three models) |
