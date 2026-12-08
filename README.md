@@ -1,6 +1,15 @@
+<p align="center"><img src="assets/banner.svg" alt="doc-chat: Ask your documents anything; every quote is checked" width="100%"></p>
+
 # Chat with a PDF / Document: `docchat`
 
 [![CI](https://github.com/humorouswarrior/doc-chat/actions/workflows/ci.yml/badge.svg)](https://github.com/humorouswarrior/doc-chat/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE) [![Security](https://img.shields.io/badge/security-local--only%20·%20CSP%20·%20token-0b6e69)](SECURITY.md)
+
+> **TL;DR**
+>
+> - **What:** questions over PDFs (scanned ones too), Word, HTML and text with a local LLM, from the terminal or a web interface.
+> - **Why trust it:** every quoted citation is matched against the document before you see it, and one click highlights it on the real page; no made-up answers from the default model on an 80-question evaluation; first answer on a 65-page manual 44.6 s → 3.9 s.
+> - **Private:** nothing leaves your machine ([SECURITY.md](SECURITY.md)).
+> - **Try it:** `docchat report.pdf "What is the refund policy?"` or `docchat-ui`.
 
 **Project 2.2** from [PROJECT-IDEAS](https://github.com/humorouswarrior/llamacpp-setup/blob/main/docs/PROJECT-IDEAS.md#level-2--intermediate-a-weekend). Ask questions about PDFs (including scanned ones), Word, HTML or text files, one file, several, or a whole folder, and get answers from your local LLM. Each answer comes with **page-numbered quotes, and every quote is checked against the document** before you see it. Use it in the terminal (`docchat`) or in the browser (`docchat-ui`). Nothing leaves your machine.
 
